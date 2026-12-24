@@ -12,6 +12,7 @@
 
 import { DateNumber, Trip } from "../../lin_modules/gtfs-lin/src/gtfs"
 import { ServiceCalendar, runsOn } from "../../lin_modules/gtfs-lin/src/service"
+import { Network } from "./network"
 import { addDays, daysBetween, getDateNumber, getDayOfWeek } from "../../lin_modules/gtfs-lin/src/date-util"
 import { arrayAllocateFilled, length, push } from "std/array"
 import { today } from "std/datetime"
@@ -22,6 +23,17 @@ val DEFAULT_DAYS: Int32 = 120
 
 // Returned by dayOffset for a date outside the period the calendar covers
 export val NOT_COVERED: Int32 = -1
+
+// An Error for a date the timetable has no calendar for, rather than quietly finding nothing
+export val checkCovered = (network: Network, date: DateNumber): Null | Error =>
+  val calendar = network["timetable"]["routes"]["calendar"]
+
+  if dayOffset(calendar, date) != NOT_COVERED then return null
+
+  return {
+    "type": "error",
+    "message": "The timetable covers ${calendar["startDate"]} to ${calendar["endDate"]}, so it cannot plan for ${date}"
+  }
 
 export type TripCalendar = {
   // First date the calendar covers

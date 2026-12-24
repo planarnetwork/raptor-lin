@@ -10,7 +10,7 @@ import { coupledTripIds } from "../../lin_modules/gtfs-lin/src/linked-trips"
 import { getDateNumber, getDayOfWeek } from "../../lin_modules/gtfs-lin/src/date-util"
 import { normalise } from "../../lin_modules/gtfs-lin/src/normalise"
 import { runsOn } from "../../lin_modules/gtfs-lin/src/service"
-import { NOT_COVERED, createTripCalendar, dayOffset, getCalendarWindow } from "./trip-calendar"
+import { createTripCalendar, getCalendarWindow } from "./trip-calendar"
 import { DROP_OFF, PICK_UP, RouteIdx, StopIdx, Timetable, Transfers } from "./timetable"
 import { arrayAllocateFilled, length, push, slice, sortBy } from "std/array"
 import { Date } from "std/datetime"
@@ -334,14 +334,3 @@ export val createNetwork = (feed: GTFSFeed, date: Date | Null = null): Network |
       (coupled[trip["tripId"]] ?? false) || runsOn(trip["service"], dateNumber, dow)
     )
   })
-
-// An Error for a date the timetable has no calendar for, rather than quietly finding nothing
-export val checkCovered = (network: Network, date: DateNumber): Null | Error =>
-  val calendar = network["timetable"]["routes"]["calendar"]
-
-  if dayOffset(calendar, date) != NOT_COVERED then return null
-
-  return {
-    "type": "error",
-    "message": "The timetable covers ${calendar["startDate"]} to ${calendar["endDate"]}, so it cannot plan for ${date}"
-  }

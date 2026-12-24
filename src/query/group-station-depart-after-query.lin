@@ -7,7 +7,8 @@
 
 import { StopID, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
 import { getDateNumber } from "../../lin_modules/gtfs-lin/src/date-util"
-import { Network, checkCovered } from "../network/network"
+import { Network } from "../network/network"
+import { checkCovered } from "../network/trip-calendar"
 import { NOT_REACHED, StopIdx } from "../network/timetable"
 import { ConnectionIndex } from "../raptor/connection"
 import { RaptorAlgorithm, createRaptorAlgorithm, scan } from "../raptor/raptor-algorithm"

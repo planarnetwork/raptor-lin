@@ -207,8 +207,6 @@ LIN_LINKER=system lin run test/performance.lin gtfs.zip 2027-01-06
 - A query leaves the date it is given alone. The original moves it on when it searches later days.
   A range query still carries the later day forward, as the original's does.
 - Journeys of more than three days are stitched together in day order.
-- Some functions are exported by modules other than the original's: `checkCovered` is in
-  `network/network`.
 
 ## Contributing
 
