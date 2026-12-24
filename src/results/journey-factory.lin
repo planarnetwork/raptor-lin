@@ -6,7 +6,7 @@ import { StopIdx } from "../network/timetable"
 import { Connection, ConnectionIndex, originIndexOf, stopTimesOf, tripOf } from "../raptor/connection"
 import { AnyLeg, Journey, TimetableLeg } from "./journey"
 import { length, push, reverse } from "std/array"
-import { for, range, while } from "std/iter"
+import { filter, findMap, map, range, while } from "std/iter"
 
 // Iterate back through each connection and build up a series of legs to plan the journey
 val getJourneyLegs = (kConnections: ConnectionIndex, k: Int32, finalDestination: StopIdx, network: Network): AnyLeg[] =>
@@ -15,72 +15,70 @@ val getJourneyLegs = (kConnections: ConnectionIndex, k: Int32, finalDestination:
   var i = k
 
   while(() =>
-    return if i <= 0 then
-      false
-    else
-      val connection = kConnections[i][destination]
+    if i <= 0 then
+      return false
 
-      match connection
-        is Int32 =>
-          val transfer = network["transfers"][connection]
-          legs.push(transfer)
-          destination = network["stopIndex"][transfer["origin"]] ?? destination
-        is Connection =>
-          val origin = originIndexOf(network, connection)
+    val connection = kConnections[i][destination]
 
-          legs.push({
-            "stopTimes": stopTimesOf(network, connection),
-            "origin": network["stopIds"][origin],
-            "destination": network["stopIds"][destination],
-            "trip": tripOf(network, connection)
-          })
-          destination = origin
-        is Null => null
+    match connection
+      is Int32 =>
+        val transfer = network["transfers"][connection]
+        legs.push(transfer)
+        destination = network["stopIndex"][transfer["origin"]] ?? destination
+      is Connection =>
+        val origin = originIndexOf(network, connection)
 
-      i = i - 1
-      true
+        legs.push({
+          "stopTimes": stopTimesOf(network, connection),
+          "origin": network["stopIds"][origin],
+          "destination": network["stopIds"][destination],
+          "trip": tripOf(network, connection)
+        })
+        destination = origin
+      is Null => null
+
+    i = i - 1
+    return true
   )
 
   return legs.reverse()
 
+// The first vehicle's departure, less the walking before it
 val getDepartureTime = (legs: AnyLeg[]): Time =>
   var transferDuration = 0
-  var departure: Time | Null = null
 
-  legs.for(leg =>
-    if departure == null then
-      match leg
-        is Transfer => transferDuration = transferDuration + leg["duration"]
-        is TimetableLeg => departure = leg["stopTimes"][0]["departureTime"] - transferDuration
-  )
+  return legs.findMap(leg =>
+    match leg
+      is Transfer =>
+        transferDuration = transferDuration + leg["duration"]
+        return null
+      is TimetableLeg => leg["stopTimes"][0]["departureTime"] - transferDuration
+  ) ?? 0
 
-  return departure ?? 0
-
+// The last vehicle's arrival, plus the walking after it
 val getArrivalTime = (legs: AnyLeg[]): Time =>
   var transferDuration = 0
-  var arrival: Time | Null = null
 
-  range(0, length(legs)).for(i =>
-    if arrival == null then
-      val leg = legs[length(legs) - 1 - i]
-
+  return legs
+    .reverse()
+    .findMap(leg =>
       match leg
-        is Transfer => transferDuration = transferDuration + leg["duration"]
-        is TimetableLeg =>
-          arrival = leg["stopTimes"][length(leg["stopTimes"]) - 1]["arrivalTime"] + transferDuration
-  )
-
-  return arrival ?? 0
+        is Transfer =>
+          transferDuration = transferDuration + leg["duration"]
+          return null
+        is TimetableLeg => leg["stopTimes"][length(leg["stopTimes"]) - 1]["arrivalTime"] + transferDuration
+    ) ?? 0
 
 // Take the best result of each round for the given destination and turn it into a journey.
 export val getResults = (kConnections: ConnectionIndex, destination: StopIdx, network: Network): Journey[] =>
-  val results: Journey[] = []
-
-  range(1, length(kConnections)).for(k =>
-    if kConnections[k][destination] != null then
+  range(1, length(kConnections))
+    .filter(k => kConnections[k][destination] != null)
+    .map(k =>
       val legs = getJourneyLegs(kConnections, k, destination, network)
 
-      results.push({ "legs": legs, "departureTime": getDepartureTime(legs), "arrivalTime": getArrivalTime(legs) })
-  )
-
-  return results
+      return {
+        "legs": legs,
+        "departureTime": getDepartureTime(legs),
+        "arrivalTime": getArrivalTime(legs)
+      }
+    )

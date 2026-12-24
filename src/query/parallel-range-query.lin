@@ -23,10 +23,10 @@ import { getResults } from "../results/journey-factory"
 import { ResultsFactory } from "../results/results-factory"
 import { JourneyFilter } from "../results/filter/journey-filter"
 import { createGroupStationDepartAfterQuery, plan } from "./group-station-depart-after-query"
-import { length, push, slice, sort } from "std/array"
+import { length, push, sort } from "std/array"
 import { Date } from "std/datetime"
 import { ThreadPool, await, frozen, poolAsync, threadPool } from "std/async"
-import { for, map, range, reduce, while } from "std/iter"
+import { drop, findMap, for, map, range, reduce, take, while } from "std/iter"
 import { keys } from "std/object"
 
 val ONE_DAY: Int32 = 86400
@@ -124,31 +124,30 @@ export val plan = (query: ParallelRangeQuery, origin: StopID, destination: StopI
   var failure: Error | Null = null
 
   while(() =>
-    return if i >= length(departures) then
-      false
-    else
-      val last = i + query["threads"]
-      val batch = departures.slice(i, if last < length(departures) then last else length(departures))
-      val scans = batch.map(departure =>
+    if i >= length(departures) then
+      return false
+
+    val scans = departures
+      .drop(i)
+      .take(query["threads"])
+      .map(departure =>
         pool.poolAsync(() =>
           createGroupStationDepartAfterQuery(network, resultsFactory).plan([origin], [destination], date, departure)
         )
       )
 
-      scans.for(scan =>
-        val found = await(scan)
+    failure = scans.findMap(scan =>
+      val found = await(scan)
 
-        match found
-          is Error => failure = found
-          else => found.for(journey => results.push(journey))
-      )
+      if found is Error then
+        return found
 
-      i = last
-      failure == null && length(applyFilters(query, results)) < maxResults
+      found.for(journey => results.push(journey))
+      return null
+    )
+
+    i = i + query["threads"]
+    return failure == null && length(applyFilters(query, results)) < maxResults
   )
 
-  val error = failure
-
-  if error != null then return error
-
-  return applyFilters(query, results)
+  return failure ?? applyFilters(query, results)

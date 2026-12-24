@@ -25,18 +25,16 @@ export val createTripScanner = (routes: Routes, date: DateNumber): TripScanner =
   val calendar = routes["calendar"]
   val offset = dayOffset(calendar, date)
 
-  return if offset == NOT_COVERED then
-    {
-      "scanPosition": 0,
-      "runs": arrayAllocateFilled(calendar["stride"], 0u8),
-      "base": 0
-    }
-  else
-    {
-      "scanPosition": 0,
-      "runs": calendar["runs"],
-      "base": offset
-    }
+  val covered = offset != NOT_COVERED
+
+  return {
+    "scanPosition": 0,
+    "runs": if covered then
+      calendar["runs"]
+    else
+      arrayAllocateFilled(calendar["stride"], 0u8),
+    "base": if covered then offset else 0
+  }
 
 // Start traversing the route the cursor is positioned on, scanning back from its last trip.
 //
@@ -58,24 +56,24 @@ export val earliestTrip = (scanner: TripScanner, cursor: RouteCursor, position: 
   // iterate backwards through the trips on the route, starting where we last found a trip, until
   // one is unreachable
   while(() =>
-    return if i < 0 || departure(cursor, i, position) < time then
-      false
-    else
-      val trip = globalTrip(cursor, i)
+    if i < 0 || departure(cursor, i, position) < time then
+      return false
 
-      // if it is reachable and the trip is running that day, update the last valid trip found
-      if (runs[base + (trip >> 3)] & 1 << (trip & 7)) != 0 then
-        lastFound = i
+    val trip = globalTrip(cursor, i)
 
-      // if we found a trip, update the last found index, if we still haven't found a trip we can
-      // also update it as any subsequent scans will be for an earlier time. We can't update the
-      // index every time as there may be some services that are reachable but not running before
-      // the last found service and searching must continue from the last reachable point.
-      if lastFound == NO_TRIP || lastFound == i then
-        scanner["scanPosition"] = i
+    // if it is reachable and the trip is running that day, update the last valid trip found
+    if (runs[base + (trip >> 3)] & 1 << (trip & 7)) != 0 then
+      lastFound = i
 
-      i = i - 1
-      true
+    // if we found a trip, update the last found index, if we still haven't found a trip we can
+    // also update it as any subsequent scans will be for an earlier time. We can't update the
+    // index every time as there may be some services that are reachable but not running before
+    // the last found service and searching must continue from the last reachable point.
+    if lastFound == NO_TRIP || lastFound == i then
+      scanner["scanPosition"] = i
+
+    i = i - 1
+    return true
   )
 
   return lastFound
