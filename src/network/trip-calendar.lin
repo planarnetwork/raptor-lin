@@ -17,6 +17,7 @@ import { addDays, daysBetween, getDateNumber, getDayOfWeek } from "../../lin_mod
 import { arrayAllocateFilled, length, push } from "std/array"
 import { today } from "std/datetime"
 import { for, range } from "std/iter"
+import { error } from "std/object"
 
 // How long a feed is assumed to cover when it does not say
 val DEFAULT_DAYS: Int32 = 120
@@ -30,10 +31,9 @@ export val checkCovered = (network: Network, date: DateNumber): Null | Error =>
 
   if dayOffset(calendar, date) != NOT_COVERED then return null
 
-  return {
-    "type": "error",
-    "message": "The timetable covers ${calendar["startDate"]} to ${calendar["endDate"]}, so it cannot plan for ${date}"
-  }
+  return error(
+    "The timetable covers ${calendar["startDate"]} to ${calendar["endDate"]}, so it cannot plan for ${date}"
+  )
 
 export type TripCalendar = {
   // First date the calendar covers
@@ -106,10 +106,7 @@ export val getCalendarWindow = (startDate: DateNumber | Null, endDate: DateNumbe
   val end: DateNumber = endDate ?? addDays(start, DEFAULT_DAYS)
 
   return if end < start then
-    {
-      "type": "error",
-      "message": "A feed cannot end before it starts, feed_info covers ${start} to ${end}"
-    }
+    error("A feed cannot end before it starts, feed_info covers ${start} to ${end}")
   else
     [start, end]
 

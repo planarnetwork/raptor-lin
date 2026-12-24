@@ -27,7 +27,7 @@ import { length, push, sort } from "std/array"
 import { Date } from "std/datetime"
 import { ThreadPool, await, frozen, poolAsync, threadPool } from "std/async"
 import { drop, findMap, for, map, range, reduce, take, while } from "std/iter"
-import { keys } from "std/object"
+import { error, keys } from "std/object"
 
 val ONE_DAY: Int32 = 86400
 
@@ -36,10 +36,7 @@ export type ParallelRangeQuery = { "kind": "parallelRange", "network": Network, 
 // The network is frozen, so it must not be changed afterwards.
 export val createParallelRangeQuery = (network: Network, threads: Int32, filters: JourneyFilter[] = [], resultsFactory: ResultsFactory = getResults): ParallelRangeQuery | Error =>
   if threads < 1 then
-    return {
-      "type": "error",
-      "message": "A ParallelRangeQuery needs at least one thread"
-    }
+    return error("A ParallelRangeQuery needs at least one thread")
 
   return {
     "kind": "parallelRange",
