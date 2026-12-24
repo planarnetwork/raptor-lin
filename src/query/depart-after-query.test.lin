@@ -1,0 +1,769 @@
+import { createDepartAfterQuery, plan } from "./depart-after-query"
+import { getResults } from "../results/journey-factory"
+import { Journey } from "../results/journey"
+import { allDays, day, feed, first, j, network, service2, setDefaultTrip, st, t, tf } from "../../test/unit/util"
+import { StopID, Time, Trip } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { GTFSFeed } from "../../lin_modules/gtfs-lin/src/gtfs-loader"
+import { newService } from "../../lin_modules/gtfs-lin/src/service"
+import { expect, run, suite, test, toBe } from "std/test"
+
+val tuesday = day(2018, 10, 16)
+val monday = day(2018, 10, 22)
+
+val planned = (input: GTFSFeed, origin: StopID, destination: StopID, date = tuesday, time: Time = 900, maxSearchDays: Int32 = 3): Journey[] | Error =>
+  val query = createDepartAfterQuery(network(input), getResults, maxSearchDays)
+
+  return setDefaultTrip(query.plan(origin, destination, date, time))
+
+// A, then a change at B onto whichever of the second and third trips runs
+val changeAtB = (second: Trip): Trip[] =>
+  [
+    t([
+      st("A", null, 1000),
+      st("B", 1030, null)
+    ]),
+    second,
+    t([
+      st("B", null, 1040),
+      st("C", 1110, null)
+    ])
+  ]
+
+val laterChange = [
+  j([
+    [
+      st("A", null, 1000),
+      st("B", 1030, null)
+    ],
+    [
+      st("B", null, 1040),
+      st("C", 1110, null)
+    ]
+  ])
+]
+
+val secondTrip = (): Trip =>
+  t([
+    st("B", null, 1030),
+    st("C", 1100, null)
+  ])
+
+run(suite("DepartAfterQuery", [
+  test("finds journeys with direct connections", () =>
+    val trips = [t([st("A", null, 1000), st("B", 1030, 1035), st("C", 1100, null)])]
+
+    return [
+      expect(planned(feed(trips), "A", "C")).toBe([
+        j([[st("A", null, 1000), st("B", 1030, 1035), st("C", 1100, null)]])
+      ])
+    ]
+  ),
+
+  test("finds the earliest calendars", () =>
+    val trips = [
+      t([
+        st("A", null, 1400),
+        st("B", 1430, 1435),
+        st("C", 1500, null)
+      ]),
+      t([
+        st("A", null, 1000),
+        st("B", 1030, 1035),
+        st("C", 1100, null)
+      ])
+    ]
+
+    return [
+      expect(planned(feed(trips), "A", "C")).toBe([
+        j([[st("A", null, 1000), st("B", 1030, 1035), st("C", 1100, null)]])
+      ])
+    ]
+  ),
+
+  test("finds journeys with a single connection", () =>
+    val trips = [
+      t([
+        st("A", null, 1000),
+        st("B", 1030, 1035),
+        st("C", 1100, null)
+      ]),
+      t([
+        st("D", null, 1000),
+        st("B", 1030, 1035),
+        st("E", 1100, null)
+      ])
+    ]
+
+    return [
+      expect(planned(feed(trips), "A", "E")).toBe([
+        j([
+          [
+            st("A", null, 1000),
+            st("B", 1030, 1035)
+          ],
+          [
+            st("B", 1030, 1035),
+            st("E", 1100, null)
+          ]
+        ])
+      ])
+    ]
+  ),
+
+  test("includes the points a leg passes through without calling at", () =>
+    val passing = {
+      ...st("P", 1030, 1030),
+      "pickUp": false,
+      "dropOff": false
+    }
+    val trips = [t([st("A", null, 1000), passing, st("B", 1100, null)])]
+
+    return [
+      expect(planned(feed(trips), "A", "B")).toBe([j([[st("A", null, 1000), passing, st("B", 1100, null)]])])
+    ]
+  ),
+
+  test("does not board at a stop the route only sets down at", () =>
+    val trips = [
+      // B is set down only, so the only way onto this route is at A
+      t([
+        st("A", null, 600),
+        st("B", 700, null),
+        st("C", 800, null)
+      ]),
+      t([
+        st("X", null, 800),
+        st("A", 900, null)
+      ]),
+      t([
+        st("X", null, 810),
+        st("B", 950, null)
+      ]),
+      t([
+        st("A", null, 1000),
+        st("B", 1100, null),
+        st("C", 1200, null)
+      ])
+    ]
+
+    // reaching B at 950 must not let the journey join the 1000 from A there, it has to board at A
+    return [
+      expect(planned(feed(trips), "X", "C", tuesday, 700)).toBe([
+        j([
+          [
+            st("X", null, 800),
+            st("A", 900, null)
+          ],
+          [
+            st("A", null, 1000),
+            st("B", 1100, null),
+            st("C", 1200, null)
+          ]
+        ])
+      ])
+    ]
+  ),
+
+  test("does not return journeys that cannot be made", () =>
+    val trips = [
+      t([
+        st("A", null, 1000),
+        st("B", 1035, 1035),
+        st("C", 1100, null)
+      ]),
+      t([
+        st("D", null, 1000),
+        st("B", 1030, 1030),
+        st("E", 1100, null)
+      ])
+    ]
+    val none: Journey[] = []
+
+    return [expect(planned(feed(trips), "A", "E", tuesday, 900, 1)).toBe(none)]
+  ),
+
+  test("returns the fastest and the least changes", () =>
+    val trips = [
+      t([
+        st("A", null, 1000),
+        st("B", 1030, 1030),
+        st("C", 1200, null)
+      ]),
+      t([
+        st("B", null, 1030),
+        st("C", 1100, null)
+      ])
+    ]
+    val direct = j([[st("A", null, 1000), st("B", 1030, 1030), st("C", 1200, null)]])
+    val change = j([
+      [
+        st("A", null, 1000),
+        st("B", 1030, 1030)
+      ],
+      [
+        st("B", null, 1030),
+        st("C", 1100, null)
+      ]
+    ])
+
+    return [expect(planned(feed(trips), "A", "C")).toBe([direct, change])]
+  ),
+
+  test("chooses the fastest journey where the number of journeys is the same", () =>
+    val trips = [
+      t([
+        st("A", null, 1000),
+        st("B", 1030, 1030),
+        st("C", 1100, null)
+      ]),
+      t([
+        st("C", null, 1200),
+        st("D", 1230, 1230),
+        st("E", 1300, null)
+      ]),
+      t([
+        st("A", null, 1100),
+        st("F", 1130, 1130),
+        st("G", 1200, null)
+      ]),
+      t([
+        st("G", null, 1200),
+        st("H", 1230, 1230),
+        st("E", 1255, null)
+      ])
+    ]
+    val fastest = j([
+      [
+        st("A", null, 1100),
+        st("F", 1130, 1130),
+        st("G", 1200, null)
+      ],
+      [
+        st("G", null, 1200),
+        st("H", 1230, 1230),
+        st("E", 1255, null)
+      ]
+    ])
+
+    return [expect(planned(feed(trips), "A", "E")).toBe([fastest])]
+  ),
+
+  test("chooses an arbitrary journey when they are the same", () =>
+    val trips = [
+      t([
+        st("A", null, 1000),
+        st("B", 1030, 1030),
+        st("C", 1100, null)
+      ]),
+      t([
+        st("C", null, 1200),
+        st("D", 1230, 1230),
+        st("E", 1300, null)
+      ]),
+      t([
+        st("A", null, 1100),
+        st("F", 1130, 1130),
+        st("G", 1200, null)
+      ]),
+      t([
+        st("G", null, 1200),
+        st("H", 1230, 1230),
+        st("E", 1300, null)
+      ])
+    ]
+    val journey = j([
+      [
+        st("A", null, 1000),
+        st("B", 1030, 1030),
+        st("C", 1100, null)
+      ],
+      [
+        st("C", null, 1200),
+        st("D", 1230, 1230),
+        st("E", 1300, null)
+      ]
+    ])
+
+    return [expect(planned(feed(trips), "A", "E")).toBe([journey])]
+  ),
+
+  test("chooses the correct change point", () =>
+    val trips = [
+      t([
+        st("A", null, 1000),
+        st("B", 1030, null)
+      ]),
+      t([
+        st("A", null, 1030),
+        st("C", 1200, null)
+      ]),
+      t([
+        st("C", null, 1000),
+        st("B", 1030, 1030),
+        st("E", 1100, null)
+      ]),
+      t([
+        st("C", null, 1200),
+        st("B", 1230, 1230),
+        st("E", 1300, null)
+      ])
+    ]
+    val change = j([
+      [
+        st("A", null, 1000),
+        st("B", 1030, null)
+      ],
+      [
+        st("B", 1030, 1030),
+        st("E", 1100, null)
+      ]
+    ])
+
+    return [expect(planned(feed(trips), "A", "E")).toBe([change])]
+  ),
+
+  test("finds journeys with a transfer", () =>
+    val trips = [
+      t([
+        st("A", null, 1000),
+        st("B", 1030, 1035),
+        st("C", 1100, null)
+      ]),
+      t([
+        st("D", null, 1200),
+        st("E", 1300, null)
+      ])
+    ]
+    val journey = j([
+      [
+        st("A", null, 1000),
+        st("B", 1030, 1035),
+        st("C", 1100, null)
+      ],
+      tf("C", "D", 10),
+      [
+        st("D", null, 1200),
+        st("E", 1300, null)
+      ]
+    ])
+
+    return [
+      expect(planned(feed(trips, { "C": [tf("C", "D", 10)] }), "A", "E")).toBe([journey])
+    ]
+  ),
+
+  test("uses a transfer if it is faster", () =>
+    val trips = [
+      t([
+        st("A", null, 1000),
+        st("B", 1030, 1030),
+        st("C", 1100, null)
+      ]),
+      t([
+        st("C", null, 1130),
+        st("D", 1200, null)
+      ])
+    ]
+    val transfer = j([
+      [
+        st("A", null, 1000),
+        st("B", 1030, 1030),
+        st("C", 1100, null)
+      ],
+      tf("C", "D", 10)
+    ])
+
+    return [
+      expect(planned(feed(trips, { "C": [tf("C", "D", 10)] }), "A", "D")).toBe([transfer])
+    ]
+  ),
+
+  test("doesn't allow pick up from locations without pickup specified", () =>
+    val trips = [
+      t([
+        st("A", null, 1000),
+        st("B", 1030, 1030),
+        st("C", 1200, null)
+      ]),
+      t([
+        st("E", null, 1000),
+        st("B", 1030, null),
+        st("C", 1100, null)
+      ])
+    ]
+    val direct = j([[st("A", null, 1000), st("B", 1030, 1030), st("C", 1200, null)]])
+
+    return [expect(planned(feed(trips), "A", "C")).toBe([direct])]
+  ),
+
+  test("doesn't allow drop off at non-drop off locations", () =>
+    val trips = [
+      t([
+        st("A", null, 1000),
+        st("B", null, 1030),
+        st("C", 1200, null)
+      ]),
+      t([
+        st("E", null, 1000),
+        st("B", 1030, 1030),
+        st("C", 1100, null)
+      ])
+    ]
+    val direct = j([[st("A", null, 1000), st("B", null, 1030), st("C", 1200, null)]])
+
+    return [expect(planned(feed(trips), "A", "C")).toBe([direct])]
+  ),
+
+  test("applies interchange times", () =>
+    val trips = [
+      t([
+        st("A", null, 1000),
+        st("B", 1030, 1030),
+        st("C", 1200, null)
+      ]),
+      t([
+        st("B", null, 1030),
+        st("C", 1100, null)
+      ]),
+      t([
+        st("B", null, 1040),
+        st("C", 1110, null)
+      ])
+    ]
+    val direct = j([[st("A", null, 1000), st("B", 1030, 1030), st("C", 1200, null)]])
+    val change = j([
+      [
+        st("A", null, 1000),
+        st("B", 1030, 1030)
+      ],
+      [
+        st("B", null, 1040),
+        st("C", 1110, null)
+      ]
+    ])
+
+    return [
+      expect(planned(feed(trips, {}, { "B": 10 }), "A", "C")).toBe([direct, change])
+    ]
+  ),
+
+  test("applies interchange times to transfers", () =>
+    val trips = [
+      t([
+        st("A", null, 1000),
+        st("B", 1030, null)
+      ]),
+      t([
+        st("C", null, 1030),
+        st("D", 1100, null)
+      ]),
+      t([
+        st("C", null, 1050),
+        st("D", 1110, null)
+      ]),
+      t([
+        st("C", null, 1100),
+        st("D", 1120, null)
+      ])
+    ]
+    val lastPossible = j([
+      [
+        st("A", null, 1000),
+        st("B", 1030, null)
+      ],
+      tf("B", "C", 10),
+      [
+        st("C", null, 1100),
+        st("D", 1120, null)
+      ]
+    ])
+    val input = feed(trips, { "B": [tf("B", "C", 10)] }, { "B": 10, "C": 10 })
+
+    return [expect(planned(input, "A", "D")).toBe([lastPossible])]
+  ),
+
+  test("omits calendars not running that day", () =>
+    val trip = { ...secondTrip(), "service": newService(20181001, 20181015, allDays, {}) }
+
+    return [expect(planned(feed(changeAtB(trip)), "A", "C")).toBe(laterChange)]
+  ),
+
+  test("omits calendars not running that day of the week", () =>
+    val days = [
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+    val trip = { ...secondTrip(), "service": newService(20181001, 20991231, days, {}) }
+
+    return [expect(planned(feed(changeAtB(trip)), "A", "C", monday)).toBe(laterChange)]
+  ),
+
+  test("includes calendars with an include day", () =>
+    val trip = {
+      ...secondTrip(),
+      "service": newService(20991231, 20991231, allDays, { 20181022: true })
+    }
+    val change = j([
+      [
+        st("A", null, 1000),
+        st("B", 1030, null)
+      ],
+      [
+        st("B", null, 1030),
+        st("C", 1100, null)
+      ]
+    ])
+
+    return [expect(planned(feed(changeAtB(trip)), "A", "C", monday)).toBe([change])]
+  ),
+
+  test("omits calendars with an exclude day", () =>
+    val trip = {
+      ...secondTrip(),
+      "service": newService(20181001, 20991231, allDays, { 20181022: false })
+    }
+
+    return [expect(planned(feed(changeAtB(trip)), "A", "C", monday)).toBe(laterChange)]
+  ),
+
+  test("finds journeys after gaps in rounds", () =>
+    val trips = [
+      t([
+        st("A", null, 1000),
+        st("B", 1030, 1035),
+        st("C", 1400, null)
+      ]),
+      t([
+        st("B", null, 1035),
+        st("D", 1100, null)
+      ]),
+      t([
+        st("D", null, 1100),
+        st("E", 1130, null)
+      ]),
+      t([
+        st("E", null, 1130),
+        st("C", 1200, null)
+      ]),
+      t([
+        st("A", null, 1000),
+        st("E", 1135, null)
+      ]),
+      t([
+        st("E", null, 1135),
+        st("C", 1330, null)
+      ])
+    ]
+    val direct = j([[st("A", null, 1000), st("B", 1030, 1035), st("C", 1400, null)]])
+    val slowChange = j([
+      [
+        st("A", null, 1000),
+        st("E", 1135, null)
+      ],
+      [
+        st("E", null, 1135),
+        st("C", 1330, null)
+      ]
+    ])
+    val change = j([
+      [
+        st("A", null, 1000),
+        st("B", 1030, 1035)
+      ],
+      [
+        st("B", null, 1035),
+        st("D", 1100, null)
+      ],
+      [
+        st("D", null, 1100),
+        st("E", 1130, null)
+      ],
+      [
+        st("E", null, 1130),
+        st("C", 1200, null)
+      ]
+    ])
+
+    return [expect(planned(feed(trips), "A", "C")).toBe([direct, slowChange, change])]
+  ),
+
+  test("puts overtaken trains in different routes", () =>
+    val trips = [
+      t([
+        st("A", null, 1000),
+        st("B", 1030, 1030),
+        st("C", 1100, 1110),
+        st("D", 1130, 1130),
+        st("E", 1200, null)
+      ]),
+      t([
+        st("A", null, 1010),
+        st("B", 1040, 1040),
+        st("C", 1050, 1100),
+        st("D", 1120, 1120),
+        st("E", 1150, null)
+      ])
+    ]
+    val faster = j([
+      [
+        st("A", null, 1010),
+        st("B", 1040, 1040),
+        st("C", 1050, 1100),
+        st("D", 1120, 1120),
+        st("E", 1150, null)
+      ]
+    ])
+
+    return [expect(planned(feed(trips), "A", "E")).toBe([faster])]
+  ),
+
+  test("finds journeys that can only be made by waiting for the next day", () =>
+    val trips = [
+      t([
+        st("A", null, 1000),
+        st("B", 1035, 1035),
+        st("C", 1100, null)
+      ]),
+      t([
+        st("D", null, 1000),
+        st("B", 1030, 1030),
+        st("E", 1100, null)
+      ])
+    ]
+    val expected = j([
+      [
+        st("A", null, 1000),
+        st("B", 1035, 1035)
+      ],
+      [
+        st("B", 1030, 1030),
+        st("E", 1100, null)
+      ]
+    ])
+    val result = first(planned(feed(trips), "A", "E", tuesday, 900, 2))
+
+    return [expect(result["legs"]).toBe(expected["legs"])]
+  ),
+
+  test("adds a day to the arrival time of journeys that are made overnight", () =>
+    val trips = [
+      t([
+        st("A", null, 1000),
+        st("B", 1035, 1035),
+        st("C", 1100, null)
+      ]),
+      t([
+        st("D", null, 1000),
+        st("B", 1030, 1030),
+        st("E", 1100, null)
+      ])
+    ]
+    val result = first(planned(feed(trips), "A", "E", tuesday, 900, 2))
+
+    return [expect(result["arrivalTime"]).toBe(1100 + 86400)]
+  ),
+
+  test("increments the day when searching subsequent days", () =>
+    val trips: Trip[] = [
+      t([
+        st("A", null, 1000),
+        st("B", 1030, 1030),
+        st("C", 1100, null)
+      ]),
+      {
+        ...t([
+          st("D", null, 1000),
+          st("B", 1035, 1035),
+          st("E", 1100, null)
+        ]),
+        "service": service2
+      }
+    ]
+    val result = first(planned(feed(trips), "A", "E", day(2018, 12, 31), 900, 2))
+
+    return [expect(result["arrivalTime"]).toBe(1100 + 86400)]
+  ),
+
+  test("uses all results from every day", () =>
+    val trips = [
+      t([
+        st("A", null, 1900),
+        st("B", 1930, 1935),
+        st("C", 2000, null)
+      ]),
+      t([
+        st("B", null, 1035),
+        st("D", 1100, null)
+      ]),
+      t([
+        st("D", null, 1100),
+        st("E", 1130, null)
+      ]),
+      t([
+        st("C", null, 1130),
+        st("E", 1200, null)
+      ])
+    ]
+    val change = j([
+      [
+        st("A", null, 1900),
+        st("B", 1930, 1935)
+      ],
+      [
+        st("B", null, 1035),
+        st("D", 1100, null)
+      ],
+      [
+        st("D", null, 1100),
+        st("E", 1130, null)
+      ]
+    ])
+    val noChange = j([
+      [
+        st("A", null, 1900),
+        st("B", 1930, 1935),
+        st("C", 2000, null)
+      ],
+      [
+        st("C", null, 1130),
+        st("E", 1200, null)
+      ]
+    ])
+    val expected = [
+      { ...noChange, "arrivalTime": noChange["arrivalTime"] + 86400 },
+      { ...change, "arrivalTime": change["arrivalTime"] + 86400 }
+    ]
+
+    return [
+      expect(planned(feed(trips), "A", "E", day(2019, 4, 23), 900, 2)).toBe(expected)
+    ]
+  ),
+
+  test("does not return overnight journeys that cannot be made", () =>
+    val trips = [
+      t([
+        st("A", null, 86000),
+        st("B", 86400, 86400),
+        st("C", 86400 + 3600 + 3600, null)
+      ]),
+      t([
+        st("C", null, 3600),
+        st("D", 3635, 3635),
+        st("E", 3700, null)
+      ]),
+      t([
+        st("C", null, 3600 + 3600),
+        st("D", 3635 + 3600, 3635 + 3600),
+        st("E", 3700 + 3600, null)
+      ])
+    ]
+    val result = first(planned(feed(trips), "A", "E", day(2018, 12, 31), 50000, 2))
+
+    return [expect(result["arrivalTime"]).toBe(86400 + 3700 + 3600)]
+  )
+]))

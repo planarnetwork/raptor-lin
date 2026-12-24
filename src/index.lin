@@ -1,0 +1,131 @@
+// Everything raptor-lin exports, under one import.
+//
+// A call to a function imported from here is an indirect call, so code that calls one in a hot loop
+// imports the module that declares it instead.
+
+import { DepartAfterQuery as DepartAfterQuery0, createDepartAfterQuery as createDepartAfterQuery0, plan as planDepartAfter } from "./query/depart-after-query"
+import { GroupStationDepartAfterQuery as GroupStationDepartAfterQuery0, createGroupStationDepartAfterQuery as createGroupStationDepartAfterQuery0, plan as planGroupStation } from "./query/group-station-depart-after-query"
+import { RangeQuery as RangeQuery0, createRangeQuery as createRangeQuery0, plan as planRange } from "./query/range-query"
+import { RouteQueue as RouteQueue0, createRouteQueue as createRouteQueue0 } from "./raptor/queue"
+import { RaptorAlgorithm as RaptorAlgorithm0, createRaptorAlgorithm as createRaptorAlgorithm0, scan as scan0 } from "./raptor/raptor-algorithm"
+import { Origin as Origin0, Origins as Origins0, Arrivals as Arrivals0 } from "./raptor/scan-results"
+import { Connection as Connection0, ConnectionIndex as ConnectionIndex0, TransferIdx as TransferIdx0, originIndexOf as originIndexOf0, originOf as originOf0, stopTimesOf as stopTimesOf0, tripOf as tripOf0 } from "./raptor/connection"
+import { Network as Network0, createNetwork as createNetwork0, checkCovered as checkCovered0 } from "./network/network"
+import { Timetable as Timetable0, Routes as Routes0, RoutesByStop as RoutesByStop0, Transfers as Transfers0, StopIdx as StopIdx0, RouteIdx as RouteIdx0, NOT_REACHED as NOT_REACHED0 } from "./network/timetable"
+import { TripCalendar as TripCalendar0, createTripCalendar as createTripCalendar0, getCalendarWindow as getCalendarWindow0, dayOffset as dayOffset0, NOT_COVERED as NOT_COVERED0 } from "./network/trip-calendar"
+import { Journey as Journey0, Leg as Leg0, AnyLeg as AnyLeg0, TimetableLeg as TimetableLeg0 } from "./results/journey"
+import { ResultsFactory as ResultsFactory0 } from "./results/results-factory"
+import { getResults as getResults0 } from "./results/journey-factory"
+import { JourneyFilter as JourneyFilter0 } from "./results/filter/journey-filter"
+import { FilterCriteria as FilterCriteria0, createMultipleCriteriaFilter as createMultipleCriteriaFilter0, earliestArrival as earliestArrival0, leastChanges as leastChanges0 } from "./results/filter/multiple-criteria-filter"
+import { StopID as StopID0, Time as Time0, DateNumber as DateNumber0, StopTime as StopTime0, Transfer as Transfer0, Trip as Trip0 } from "../lin_modules/gtfs-lin/src/gtfs"
+import { GTFSFeed as GTFSFeed0, FeedInfo as FeedInfo0, loadGTFS as loadFeed } from "../lin_modules/gtfs-lin/src/gtfs-loader"
+import { LoadOptions as LoadOptions0, LoadProgress as LoadProgress0 } from "../lin_modules/gtfs-lin/src/progress"
+import { Service as Service0, LinkedService as LinkedService0, ServiceCalendar as ServiceCalendar0, newService as newService0, newLinkedService as newLinkedService0, runsOn as runsOn0 } from "../lin_modules/gtfs-lin/src/service"
+import { getDateNumber as getDateNumber0, daysBetween as daysBetween0, addDays as addDays0, getDayOfWeek as getDayOfWeek0 } from "../lin_modules/gtfs-lin/src/date-util"
+import { getTime as getTime0 } from "../lin_modules/gtfs-lin/src/time-parser"
+import { ParallelDepartAfterQuery as ParallelDepartAfterQuery0, createParallelDepartAfterQuery as createParallelDepartAfterQuery0, plan as planParallelDepartAfter, planGroup as planGroup0 } from "./query/parallel-depart-after-query"
+import { ParallelRangeQuery as ParallelRangeQuery0, createParallelRangeQuery as createParallelRangeQuery0, plan as planParallelRange } from "./query/parallel-range-query"
+import { Date } from "std/datetime"
+
+export type FeedInfo = FeedInfo0
+export type LoadOptions = LoadOptions0
+export type LoadProgress = LoadProgress0
+export type Service = Service0
+export type LinkedService = LinkedService0
+export type ServiceCalendar = ServiceCalendar0
+export type ParallelDepartAfterQuery = ParallelDepartAfterQuery0
+export type ParallelRangeQuery = ParallelRangeQuery0
+
+export val newService = newService0
+export val newLinkedService = newLinkedService0
+export val runsOn = runsOn0
+export val getDateNumber = getDateNumber0
+export val daysBetween = daysBetween0
+export val addDays = addDays0
+export val getDayOfWeek = getDayOfWeek0
+export val getTime = getTime0
+export val createParallelDepartAfterQuery = createParallelDepartAfterQuery0
+export val createParallelRangeQuery = createParallelRangeQuery0
+export val planGroup = planGroup0
+
+export val loadGTFS = (path: String, options: LoadOptions = {}): GTFSFeed | Error =>
+  loadFeed(path, options)
+
+export val loadGTFS = (bytes: UInt8[], options: LoadOptions = {}): GTFSFeed | Error =>
+  loadFeed(bytes, options)
+
+export val loadGTFS = (stream: Stream<UInt8[]>, options: LoadOptions = {}): GTFSFeed | Error =>
+  loadFeed(stream, options)
+
+export type StopID = StopID0
+export type Time = Time0
+export type DateNumber = DateNumber0
+export type StopTime = StopTime0
+export type Transfer = Transfer0
+export type Trip = Trip0
+export type GTFSFeed = GTFSFeed0
+
+export type DepartAfterQuery = DepartAfterQuery0
+export type GroupStationDepartAfterQuery = GroupStationDepartAfterQuery0
+export type RangeQuery = RangeQuery0
+export type RouteQueue = RouteQueue0
+export type RaptorAlgorithm = RaptorAlgorithm0
+export type Origin = Origin0
+export type Origins = Origins0
+export type Arrivals = Arrivals0
+export type Connection = Connection0
+export type ConnectionIndex = ConnectionIndex0
+export type TransferIdx = TransferIdx0
+export type Network = Network0
+export type Timetable = Timetable0
+export type Routes = Routes0
+export type RoutesByStop = RoutesByStop0
+export type Transfers = Transfers0
+export type StopIdx = StopIdx0
+export type RouteIdx = RouteIdx0
+export type TripCalendar = TripCalendar0
+export type Journey = Journey0
+export type Leg = Leg0
+export type AnyLeg = AnyLeg0
+export type TimetableLeg = TimetableLeg0
+export type ResultsFactory = ResultsFactory0
+export type JourneyFilter = JourneyFilter0
+export type FilterCriteria = FilterCriteria0
+
+export val createDepartAfterQuery = createDepartAfterQuery0
+export val createGroupStationDepartAfterQuery = createGroupStationDepartAfterQuery0
+export val createRangeQuery = createRangeQuery0
+export val createRouteQueue = createRouteQueue0
+export val createRaptorAlgorithm = createRaptorAlgorithm0
+export val scan = scan0
+export val originIndexOf = originIndexOf0
+export val originOf = originOf0
+export val stopTimesOf = stopTimesOf0
+export val tripOf = tripOf0
+export val createNetwork = createNetwork0
+export val checkCovered = checkCovered0
+export val NOT_REACHED = NOT_REACHED0
+export val createTripCalendar = createTripCalendar0
+export val getCalendarWindow = getCalendarWindow0
+export val dayOffset = dayOffset0
+export val NOT_COVERED = NOT_COVERED0
+export val getResults = getResults0
+export val createMultipleCriteriaFilter = createMultipleCriteriaFilter0
+export val earliestArrival = earliestArrival0
+export val leastChanges = leastChanges0
+
+export val plan = (query: DepartAfterQuery, origin: StopID, destination: StopID, date: Date, time: Time): Journey[] | Error =>
+  planDepartAfter(query, origin, destination, date, time)
+
+export val plan = (query: GroupStationDepartAfterQuery, origins: StopID[], destinations: StopID[], date: Date, time: Time): Journey[] | Error =>
+  planGroupStation(query, origins, destinations, date, time)
+
+export val plan = (query: RangeQuery, origin: StopID, destination: StopID, date: Date, time: Time = 1, endTime: Time = 86400): Journey[] | Error =>
+  planRange(query, origin, destination, date, time, endTime)
+
+export val plan = (query: ParallelDepartAfterQuery, origin: StopID, destination: StopID, date: Date, time: Time): Promise<Journey[] | Error> =>
+  planParallelDepartAfter(query, origin, destination, date, time)
+
+export val plan = (query: ParallelRangeQuery, origin: StopID, destination: StopID, date: Date, time: Time = 1, endTime: Time = 86400, maxResults: Int32 = 2147483647): Journey[] | Error =>
+  planParallelRange(query, origin, destination, date, time, endTime, maxResults)

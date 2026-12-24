@@ -1,0 +1,67 @@
+// Use the Raptor algorithm to generate a full day of results.
+//
+// As in the original, a search that had to go on into later days leaves the rest of the range query
+// on the last day it searched.
+
+import { StopID, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { Network } from "../network/network"
+import { Journey } from "../results/journey"
+import { ResultsFactory } from "../results/results-factory"
+import { JourneyFilter } from "../results/filter/journey-filter"
+import { GroupStationDepartAfterQuery, createGroupStationDepartAfterQuery, planFrom } from "./group-station-depart-after-query"
+import { length, push } from "std/array"
+import { Date } from "std/datetime"
+import { for, reduce, while } from "std/iter"
+
+val ONE_DAY: Int32 = 86400
+
+export type RangeQuery = { "kind": "range", "groupQuery": GroupStationDepartAfterQuery, "filters": JourneyFilter[] }
+
+export val createRangeQuery = (network: Network, resultsFactory: ResultsFactory, maxSearchDays: Int32 = 3, filters: JourneyFilter[] = []): RangeQuery =>
+  {
+    "kind": "range",
+    "groupQuery": createGroupStationDepartAfterQuery(network, resultsFactory, maxSearchDays),
+    "filters": filters
+  }
+
+// Perform a query at midnight, and then continue to search one second after the earliest departure
+// of each set of results.
+export val plan = (query: RangeQuery, origin: StopID, destination: StopID, date: Date, time: Time = 1, endTime: Time = ONE_DAY): Journey[] | Error =>
+  val results: Journey[] = []
+  var next = time
+  var day = date
+  var failure: Error | Null = null
+
+  while(() =>
+    return if next >= endTime then
+      false
+    else
+      val planned = planFrom(query["groupQuery"], [origin], [destination], day, next)
+
+      match planned
+        is Error =>
+          failure = planned
+          false
+        else =>
+          val found = planned[0]
+
+          day = planned[1]
+          found.for(journey => results.push(journey))
+
+          if length(found) == 0 then
+            false
+          else
+            next = found.reduce(found[0]["departureTime"], (earliest, journey) =>
+              if journey["departureTime"] < earliest then
+                journey["departureTime"]
+              else
+                earliest
+            ) + 1
+            true
+  )
+
+  val error = failure
+
+  if error != null then return error
+
+  return query["filters"].reduce(results, (journeys, apply) => apply(journeys))

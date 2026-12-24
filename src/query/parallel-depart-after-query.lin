@@ -1,0 +1,51 @@
+// Spreads depart after queries over a pool of threads.
+//
+// This makes a server answering many queries faster. It does not make one query faster: a single
+// depart after query is one scan, and the only way to divide that is to split the routes of a
+// round between threads, which is a change to the algorithm and not to this layer.
+//
+// Differs from the original: there is no AsyncPlanner. The threads share one frozen network and a
+// thread pool hands each query to whichever is free, so a query is planned by giving the number
+// of threads rather than a list of planners.
+
+import { StopID, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { Network } from "../network/network"
+import { Journey } from "../results/journey"
+import { ResultsFactory } from "../results/results-factory"
+import { JourneyFilter } from "../results/filter/journey-filter"
+import { createGroupStationDepartAfterQuery, plan } from "./group-station-depart-after-query"
+import { Date } from "std/datetime"
+import { ThreadPool, frozen, poolAsync, threadPool } from "std/async"
+
+export type ParallelDepartAfterQuery = { "kind": "parallelDepartAfter", "network": Network, "resultsFactory": ResultsFactory, "maxSearchDays": Int32, "filters": JourneyFilter[], "pool": ThreadPool }
+
+// The network is frozen, so it must not be changed afterwards.
+export val createParallelDepartAfterQuery = (network: Network, resultsFactory: ResultsFactory, threads: Int32, maxSearchDays: Int32 = 3, filters: JourneyFilter[] = []): ParallelDepartAfterQuery | Error =>
+  if threads < 1 then
+    return {
+      "type": "error",
+      "message": "A ParallelDepartAfterQuery needs at least one thread"
+    }
+
+  return {
+    "kind": "parallelDepartAfter",
+    "network": frozen(network),
+    "resultsFactory": resultsFactory,
+    "maxSearchDays": maxSearchDays,
+    "filters": filters,
+    "pool": threadPool(threads)
+  }
+
+// Plan between a set of origins and a set of destinations, as GroupStationDepartAfterQuery does
+export val planGroup = (query: ParallelDepartAfterQuery, origins: StopID[], destinations: StopID[], date: Date, time: Time): Promise<Journey[] | Error> =>
+  val network = query["network"]
+  val resultsFactory = query["resultsFactory"]
+  val maxSearchDays = query["maxSearchDays"]
+  val filters = query["filters"]
+
+  return query["pool"].poolAsync(() =>
+    createGroupStationDepartAfterQuery(network, resultsFactory, maxSearchDays, filters).plan(origins, destinations, date, time)
+  )
+
+export val plan = (query: ParallelDepartAfterQuery, origin: StopID, destination: StopID, date: Date, time: Time): Promise<Journey[] | Error> =>
+  planGroup(query, [origin], [destination], date, time)

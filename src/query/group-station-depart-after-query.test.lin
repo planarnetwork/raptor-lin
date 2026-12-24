@@ -1,0 +1,89 @@
+import { createGroupStationDepartAfterQuery, plan } from "./group-station-depart-after-query"
+import { getResults } from "../results/journey-factory"
+import { Journey } from "../results/journey"
+import { createMultipleCriteriaFilter } from "../results/filter/multiple-criteria-filter"
+import { day, feed, j, network, setDefaultTrip, st, t } from "../../test/unit/util"
+import { StopID, Trip } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { Date } from "std/datetime"
+import { expect, run, suite, test, toBe } from "std/test"
+
+val planned = (trips: Trip[], origins: StopID[], destinations: StopID[], date: Date): Journey[] | Error =>
+  val query = createGroupStationDepartAfterQuery(network(feed(trips)), getResults, 1, [createMultipleCriteriaFilter()])
+
+  return setDefaultTrip(query.plan(origins, destinations, date, 900))
+
+val april = day(2019, 4, 18)
+
+val oneTrip = () => [t([st("A", null, 1000), st("B", 1030, 1035), st("C", 1100, null)])]
+
+val theTrip = [j([[st("A", null, 1000), st("B", 1030, 1035), st("C", 1100, null)]])]
+
+val none: Journey[] = []
+
+run(suite("GroupStationDepartAfterQuery", [
+  test("rejects a date the timetable has no calendar for", () =>
+    val trips = [t([st("A", null, 1000), st("B", 1030, null)])]
+    val rejected: Journey[] | Error = {
+      "type": "error",
+      "message": "The timetable covers 20180101 to 20201231, so it cannot plan for 20310418"
+    }
+
+    return [expect(planned(trips, ["A"], ["B"], day(2031, 4, 18))).toBe(rejected)]
+  ),
+
+  test("returns no results for a destination the feed has no stop for", () =>
+    [expect(planned(oneTrip(), ["A"], ["Z"], april)).toBe(none)]
+  ),
+
+  test("still plans to the destinations the feed does have", () =>
+    [expect(planned(oneTrip(), ["A"], ["Z", "C"], april)).toBe(theTrip)]
+  ),
+
+  test("returns no results for an origin the feed has no stop for", () =>
+    [expect(planned(oneTrip(), ["Z"], ["C"], april)).toBe(none)]
+  ),
+
+  test("plans to multiple destinations", () =>
+    val trips = [
+      t([
+        st("A", null, 1000),
+        st("B", 1030, 1035),
+        st("C", 1100, null)
+      ]),
+      t([
+        st("A", null, 1200),
+        st("B", 1230, 1235),
+        st("D", 1300, null)
+      ])
+    ]
+
+    return [
+      expect(planned(trips, ["A"], ["C", "D"], april)).toBe([
+        j([[st("A", null, 1000), st("B", 1030, 1035), st("C", 1100, null)]]),
+        j([[st("A", null, 1200), st("B", 1230, 1235), st("D", 1300, null)]])
+      ])
+    ]
+  ),
+
+  test("plans from multiple origins", () =>
+    val trips = [
+      t([
+        st("A", null, 1000),
+        st("B", 1030, 1035),
+        st("C", 1100, null)
+      ]),
+      t([
+        st("A", null, 1200),
+        st("_", 1230, 1235),
+        st("D", 1300, null)
+      ])
+    ]
+
+    return [
+      expect(planned(trips, ["A", "B"], ["C", "D"], april)).toBe([
+        j([[st("B", 1030, 1035), st("C", 1100, null)]]),
+        j([[st("A", null, 1200), st("_", 1230, 1235), st("D", 1300, null)]])
+      ])
+    ]
+  )
+]))

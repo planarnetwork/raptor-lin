@@ -1,0 +1,75 @@
+import { createRangeQuery, plan } from "./range-query"
+import { getResults } from "../results/journey-factory"
+import { Journey } from "../results/journey"
+import { day, feed, j, network, setDefaultTrip, st, t } from "../../test/unit/util"
+import { Trip } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { expect, run, suite, test, toBe } from "std/test"
+
+val planned = (trips: Trip[]): Journey[] | Error =>
+  val query = createRangeQuery(network(feed(trips)), getResults)
+
+  return setDefaultTrip(query.plan("A", "C", day(2018, 10, 16)))
+
+run(suite("RangeQuery", [
+  test("performs profile queries", () =>
+    val trips = [
+      t([
+        st("A", null, 1000),
+        st("B", 1030, 1035),
+        st("C", 1100, null)
+      ]),
+      t([
+        st("A", null, 1100),
+        st("B", 1130, 1135),
+        st("C", 1200, null)
+      ]),
+      t([
+        st("A", null, 1200),
+        st("B", 1230, 1235),
+        st("C", 1300, null)
+      ])
+    ]
+
+    return [
+      expect(planned(trips)).toBe([
+        j([[st("A", null, 1000), st("B", 1030, 1035), st("C", 1100, null)]]),
+        j([[st("A", null, 1100), st("B", 1130, 1135), st("C", 1200, null)]]),
+        j([[st("A", null, 1200), st("B", 1230, 1235), st("C", 1300, null)]])
+      ])
+    ]
+  ),
+
+  // The best arrivals and the trip scanner cannot be shared between the departure times of a range
+  // query. There may be a journey with no changes departing earlier than a journey with a change and
+  // arriving later, which would be rejected for not improving the earliest arrival at C.
+  test("does not share bestArrivals or tripScanner", () =>
+    val trips = [
+      t([
+        st("A", null, 1359),
+        st("C", 1501, null)
+      ]),
+      t([
+        st("A", null, 1400),
+        st("B", 1430, null)
+      ]),
+      t([
+        st("B", null, 1430),
+        st("C", 1500, null)
+      ])
+    ]
+    val change = j([
+      [
+        st("A", null, 1400),
+        st("B", 1430, null)
+      ],
+      [
+        st("B", null, 1430),
+        st("C", 1500, null)
+      ]
+    ])
+
+    return [
+      expect(planned(trips)).toBe([j([[st("A", null, 1359), st("C", 1501, null)]]), change, change])
+    ]
+  )
+]))

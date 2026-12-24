@@ -1,0 +1,103 @@
+// Implementation of the Raptor journey planning algorithm
+
+import { DateNumber } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { ConnectionIndex } from "./connection"
+import { RouteQueue, build, createRouteQueue, routeAt, startPositionOf } from "./queue"
+import { RouteCursor, arrival, canDropOff, canPickUp, createRouteCursor, globalTrip, moveTo, stopAt } from "./route-cursor"
+import { Arrivals, Origins, ScanResults, addRound, bestArrival, createScanResults, finalize, getMarkedStops, previousArrival, setTransfer, setTrip } from "./scan-results"
+import { NO_TRIP, TripScanner, createTripScanner, earliestTrip, startRoute } from "./trip-scanner"
+import { NOT_REACHED, StopIdx, Timetable } from "../network/timetable"
+import { length } from "std/array"
+import { for, map, range, while } from "std/iter"
+
+export type RaptorAlgorithm = {
+  "timetable": Timetable,
+  // Reused by every scan. A scan is synchronous, so there is never more than one route in flight.
+  "routes": RouteCursor,
+  "queue": RouteQueue
+}
+
+export val createRaptorAlgorithm = (timetable: Timetable): RaptorAlgorithm =>
+  {
+    "timetable": timetable,
+    "routes": createRouteCursor(timetable["routes"]),
+    "queue": createRouteQueue(length(timetable["routes"]["stopOffsets"]) - 1)
+  }
+
+val scanRoutes = (raptor: RaptorAlgorithm, results: ScanResults, tripScanner: TripScanner, markedStops: StopIdx[]): Null =>
+  val interchange = raptor["timetable"]["interchange"]
+  val queue = raptor["queue"]
+  val routes = raptor["routes"]
+
+  queue.build(raptor["timetable"]["routesByStop"], markedStops)
+
+  range(0, queue["length"]).for(q =>
+    val route = queue.routeAt(q)
+
+    routes.moveTo(route)
+    tripScanner.startRoute(routes)
+
+    var boardingPoint = -1
+    var trip = NO_TRIP
+
+    range(queue.startPositionOf(route), routes["numStops"]).for(pi =>
+      val stop = routes.stopAt(pi)
+      val previous = results.previousArrival(stop)
+      val reached = if trip == NO_TRIP then
+        NOT_REACHED
+      else
+        routes.arrival(trip, pi) + interchange[stop]
+
+      if routes.canDropOff(pi) && reached < results.bestArrival(stop) then
+        results.setTrip(route, routes.globalTrip(trip), boardingPoint, pi, stop, reached)
+      else if routes.canPickUp(pi) && previous != NOT_REACHED && previous < reached then
+        val newTrip = tripScanner.earliestTrip(routes, pi, previous)
+
+        if newTrip != NO_TRIP then
+          trip = newTrip
+          boardingPoint = pi
+    )
+  )
+
+val scanTransfers = (raptor: RaptorAlgorithm, results: ScanResults, markedStops: StopIdx[]): Null =>
+  val interchange = raptor["timetable"]["interchange"]
+  val transfers = raptor["timetable"]["transfers"]
+  val offsets = transfers["offsets"]
+  val index = transfers["index"]
+  val destination = transfers["destination"]
+  val duration = transfers["duration"]
+  val from = transfers["from"]
+  val until = transfers["until"]
+
+  markedStops.for(stop =>
+    val previous = results.previousArrival(stop)
+
+    range(offsets[stop], offsets[stop + 1]).for(i =>
+      val to = destination[i]
+      val reached = previous + duration[i] + interchange[to]
+
+      if from[i] <= reached && until[i] >= reached && reached < results.bestArrival(to) then
+        results.setTransfer(index[i], to, reached)
+    )
+  )
+
+// Perform a plan of the routes at a given time and return the resulting kConnections index
+export val scan = (raptor: RaptorAlgorithm, origins: Origins, date: DateNumber): [ConnectionIndex, Arrivals] =>
+  val tripScanner = createTripScanner(raptor["timetable"]["routes"], date)
+  val results = createScanResults(length(raptor["timetable"]["interchange"]), origins)
+  var markedStops: StopIdx[] = origins.map(origin => origin[0])
+
+  while(() =>
+    return if length(markedStops) == 0 then
+      false
+    else
+      results.addRound()
+
+      scanRoutes(raptor, results, tripScanner, markedStops)
+      scanTransfers(raptor, results, markedStops)
+
+      markedStops = results.getMarkedStops()
+      true
+  )
+
+  return results.finalize()

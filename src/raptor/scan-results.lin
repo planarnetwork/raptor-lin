@@ -1,0 +1,89 @@
+// Best arrival time at every stop, overall and for the current and previous round, plus the
+// connections that achieved them.
+//
+// Everything is a dense array indexed by stop index. Naming a stop, a trip or a transfer is the
+// network's job, and only worth doing for a journey that is returned.
+//
+// Only the previous round's arrivals are read, so no others are kept. Origins are a list rather
+// than a map because the order they are scanned in decides between equal journeys.
+
+import { Connection, ConnectionIndex, TransferIdx } from "./connection"
+import { NOT_REACHED, RouteIdx, StopIdx } from "../network/timetable"
+import { arrayAllocateFilled, push, slice } from "std/array"
+import { for } from "std/iter"
+
+// A stop a search starts from and the time it is reached at
+export type Origin = [StopIdx, Int32]
+
+// The stops a search starts from, each appearing once
+export type Origins = Origin[]
+
+// Best arrival time at each stop, NOT_REACHED where it was never reached
+export type Arrivals = Int32[]
+
+export type ScanResults = { "numStops": Int32, "k": Int32, "markedStops": StopIdx[], "bestArrivals": Int32[], "previous": Int32[], "current": Int32[], "kConnections": ConnectionIndex, "connections": (Connection | TransferIdx | Null)[] }
+
+val noConnections = (numStops: Int32): (Connection | TransferIdx | Null)[] =>
+  val connections: (Connection | TransferIdx | Null)[] = arrayAllocateFilled(numStops, null)
+  return connections
+
+export val createScanResults = (numStops: Int32, origins: Origins): ScanResults =>
+  // round zero: the origins are reached at their departure time, nothing else is reached at all
+  val initialArrivals = arrayAllocateFilled(numStops, NOT_REACHED)
+
+  origins.for(origin => initialArrivals[origin[0]] = origin[1])
+
+  val connections = noConnections(numStops)
+
+  return {
+    "numStops": numStops,
+    "k": 0,
+    "markedStops": [],
+    "bestArrivals": initialArrivals.slice(0),
+    "previous": initialArrivals,
+    "current": initialArrivals,
+    "kConnections": [connections],
+    "connections": connections
+  }
+
+export val addRound = (results: ScanResults): Null =>
+  val connections = noConnections(results["numStops"])
+
+  results["k"] = results["k"] + 1
+  results["previous"] = results["current"]
+  results["current"] = arrayAllocateFilled(results["numStops"], NOT_REACHED)
+  results["connections"] = connections
+  results["kConnections"].push(connections)
+  results["markedStops"] = []
+
+export val previousArrival = (results: ScanResults, stop: StopIdx): Int32 => results["previous"][stop]
+
+export val bestArrival = (results: ScanResults, stop: StopIdx): Int32 => results["bestArrivals"][stop]
+
+val setArrival = (results: ScanResults, stop: StopIdx, time: Int32): Null =>
+  val arrivals = results["current"]
+
+  // an unset arrival for this round means the stop has not been marked yet
+  if arrivals[stop] == NOT_REACHED then
+    results["markedStops"].push(stop)
+
+  arrivals[stop] = time
+  results["bestArrivals"][stop] = time
+
+export val setTrip = (results: ScanResults, route: RouteIdx, trip: Int32, from: Int32, to: Int32, stop: StopIdx, time: Int32): Null =>
+  setArrival(results, stop, time)
+  results["connections"][stop] = {
+    "route": route,
+    "trip": trip,
+    "from": from,
+    "to": to
+  }
+
+export val setTransfer = (results: ScanResults, transfer: TransferIdx, stop: StopIdx, time: Int32): Null =>
+  setArrival(results, stop, time)
+  results["connections"][stop] = transfer
+
+export val getMarkedStops = (results: ScanResults): StopIdx[] => results["markedStops"]
+
+export val finalize = (results: ScanResults): [ConnectionIndex, Arrivals] =>
+  [results["kConnections"], results["bestArrivals"]]

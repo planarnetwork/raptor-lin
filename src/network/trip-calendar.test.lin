@@ -1,0 +1,128 @@
+import { NOT_COVERED, createTripCalendar, dayOffset, getCalendarWindow } from "./trip-calendar"
+import { allDays, st, t } from "../../test/unit/util"
+import { Trip } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { addDays, getDateNumber } from "../../lin_modules/gtfs-lin/src/date-util"
+import { Service, newService } from "../../lin_modules/gtfs-lin/src/service"
+import { today } from "std/datetime"
+import { map, range } from "std/iter"
+import { expect, run, suite, test, toBe } from "std/test"
+
+val tripOn = (service: Service): Trip =>
+  { ...t([st("A", null, 1000), st("B", 1100, null)]), "service": service }
+
+val runsOn = (trips: Trip[], from: Int32, to: Int32, date: Int32, trip: Int32 = 0): Boolean =>
+  val calendar = createTripCalendar(trips, from, to)
+  val offset = dayOffset(calendar, date)
+
+  return offset != NOT_COVERED && (calendar["runs"][offset + (trip >> 3)] & 1u8 << (trip & 7)) != 0u8
+
+val everyDay = newService(20180101, 20181231, allDays, {})
+
+val weekdays = newService(
+  20180101,
+  20181231,
+  [
+    false,
+    true,
+    true,
+    true,
+    true,
+    true,
+    false
+  ],
+  {}
+)
+
+run(suite("TripCalendar", [
+  test("sets a bit for every day a trip runs", () =>
+    [
+      expect(runsOn([tripOn(everyDay)], 20180101, 20180107, 20180103)).toBe(true)
+    ]
+  ),
+
+  // the 6th of January 2018 was a Saturday
+  test("obeys the day of week", () =>
+    [
+      expect(runsOn([tripOn(weekdays)], 20180101, 20180107, 20180105)).toBe(true),
+      expect(runsOn([tripOn(weekdays)], 20180101, 20180107, 20180106)).toBe(false)
+    ]
+  ),
+
+  test("obeys the service date range", () =>
+    val service = newService(20180103, 20180104, allDays, {})
+
+    return [
+      expect(runsOn([tripOn(service)], 20180101, 20180107, 20180102)).toBe(false),
+      expect(runsOn([tripOn(service)], 20180101, 20180107, 20180103)).toBe(true),
+      expect(runsOn([tripOn(service)], 20180101, 20180107, 20180105)).toBe(false)
+    ]
+  ),
+
+  test("obeys the calendar exceptions", () =>
+    val excluded = newService(20180101, 20181231, allDays, { 20180103: false })
+    val included = newService(20180101, 20180101, allDays, { 20180103: true })
+
+    return [
+      expect(runsOn([tripOn(excluded)], 20180101, 20180107, 20180103)).toBe(false),
+      expect(runsOn([tripOn(included)], 20180101, 20180107, 20180103)).toBe(true)
+    ]
+  ),
+
+  test("keeps each trip's bit separate", () =>
+    val trips = [
+      tripOn(weekdays),
+      tripOn(everyDay)
+    ]
+
+    // the 6th of January 2018 was a Saturday, so only the second trip runs
+    return [
+      expect(runsOn(trips, 20180101, 20180107, 20180106, 0)).toBe(false),
+      expect(runsOn(trips, 20180101, 20180107, 20180106, 1)).toBe(true)
+    ]
+  ),
+
+  test("keeps trips beyond the first byte separate", () =>
+    val trips = range(0, 20).map(i => tripOn(if i == 17 then everyDay else weekdays))
+
+    return [
+      expect(runsOn(trips, 20180101, 20180107, 20180106, 16)).toBe(false),
+      expect(runsOn(trips, 20180101, 20180107, 20180106, 17)).toBe(true)
+    ]
+  ),
+
+  test("does not cover a date outside its period", () =>
+    val calendar = createTripCalendar([tripOn(everyDay)], 20180101, 20180107)
+
+    return [
+      expect(dayOffset(calendar, 20171231)).toBe(NOT_COVERED),
+      expect(dayOffset(calendar, 20180108)).toBe(NOT_COVERED),
+      expect(dayOffset(calendar, 20180101)).toBe(0),
+      expect(dayOffset(calendar, 20180107)).toBe(6 * calendar["stride"])
+    ]
+  ),
+
+  test("takes the period from the feed where it gives one", () =>
+    [expect(getCalendarWindow(20260814, 20261114)).toBe([20260814, 20261114])]
+  ),
+
+  test("anchors on the end date when that is all the feed gives", () =>
+    [
+      expect(getCalendarWindow(null, 20261114)).toBe([addDays(20261114, -120), 20261114])
+    ]
+  ),
+
+  test("rejects a feed that ends before it starts", () =>
+    val rejected: [Int32, Int32] | Error = {
+      "type": "error",
+      "message": "A feed cannot end before it starts, feed_info covers 20261114 to 20260814"
+    }
+
+    return [expect(getCalendarWindow(20261114, 20260814)).toBe(rejected)]
+  ),
+
+  test("covers 120 days from today when the feed does not say", () =>
+    val now = getDateNumber(today())
+
+    return [expect(getCalendarWindow(null, null)).toBe([now, addDays(now, 120)])]
+  )
+]))

@@ -1,0 +1,483 @@
+import { Network, createNetwork } from "./network"
+import { DROP_OFF, PICK_UP, StopIdx, Timetable } from "./timetable"
+import { day, feed, network, st, t, tf } from "../../test/unit/util"
+import { Stop, StopID, StopIndex, TransfersByOrigin, TripLink } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { length } from "std/array"
+import { for, map, range, some } from "std/iter"
+import { expect, run, suite, test, toBe } from "std/test"
+
+val transfersFrom = (timetable: Timetable, stop: StopIdx): [Int32, Int32][] =>
+  val transfers = timetable["transfers"]
+
+  return range(transfers["offsets"][stop], transfers["offsets"][stop + 1]).map(i =>
+    [transfers["destination"][i], transfers["duration"][i]]
+  )
+
+val routeCount = (timetable: Timetable): Int32 => length(timetable["routes"]["tripOffsets"]) - 1
+
+val tripsOnRoute = (timetable: Timetable, route: Int32): Int32 =>
+  timetable["routes"]["tripOffsets"][route + 1] - timetable["routes"]["tripOffsets"][route]
+
+val at = (built: Network, stop: StopID): StopIdx => built["stopIndex"][stop] ?? -1
+
+val stop = (id: StopID, code: String | Null, locationType: Int32 = 0, parentStation: StopID | Null = null): Stop =>
+  {
+    "id": id,
+    "code": code,
+    "name": id,
+    "description": "",
+    "latitude": 0.0,
+    "longitude": 0.0,
+    "timezone": "Europe/London",
+    "locationType": locationType,
+    "parentStation": parentStation,
+    "platformCode": null
+  }
+
+val indexStops = (stops: Stop[]): StopIndex =>
+  var index: StopIndex = {}
+  stops.for(s => index[s["id"]] = s)
+
+  return index
+
+val oneTrip = () => [t([st("A", null, 1000), st("B", 1100, null)])]
+
+val norwichAndDiss = () =>
+  indexStops([
+    stop("910GNRCH", "NRW", 1),
+    stop("9100NRCH4", "NRW", 0, "910GNRCH"),
+    stop("910GDISS", "DIS", 1),
+    stop("9100DISS1", "DIS", 0, "910GDISS")
+  ])
+
+val portion = t([
+  st("A", null, 1000),
+  st("B", 1100, 1100)
+])
+
+val base = t([
+  st("B", 1150, 1200),
+  st("C", 1300, null)
+])
+
+val coupled = () =>
+  val link: TripLink = {
+    "fromTripId": portion["tripId"],
+    "toTripId": base["tripId"],
+    "fromStop": "B",
+    "toStop": "B"
+  }
+
+  return feed([portion, base], {}, {}, {}, [link])
+
+val hasThroughTrip = (built: Network): Boolean =>
+  built["trips"].some(trip => trip["tripId"] == "${portion["tripId"]}_${base["tripId"]}")
+
+run(suite("Network", [
+  test("assigns a dense index to every stop", () =>
+    val built = network(feed(oneTrip()))
+
+    return [
+      expect(built["stopIds"]).toBe(["A", "B"]),
+      expect(at(built, "A")).toBe(0),
+      expect(at(built, "B")).toBe(1)
+    ]
+  ),
+
+  test("groups trips calling at the same stops into one route", () =>
+    val timetable = network(feed([
+      t([
+        st("A", null, 1000),
+        st("B", 1100, null)
+      ]),
+      t([
+        st("A", null, 2000),
+        st("B", 2100, null)
+      ])
+    ]))["timetable"]
+
+    return [
+      expect(routeCount(timetable)).toBe(1),
+      expect(tripsOnRoute(timetable, 0)).toBe(2),
+      expect(timetable["routes"]["stopOffsets"][1] - timetable["routes"]["stopOffsets"][0]).toBe(2)
+    ]
+  ),
+
+  test("separates trips calling at different stops into different routes", () =>
+    val timetable = network(feed([
+      t([
+        st("A", null, 1000),
+        st("B", 1100, null)
+      ]),
+      t([
+        st("A", null, 2000),
+        st("C", 2100, null)
+      ])
+    ]))["timetable"]
+
+    return [expect(routeCount(timetable)).toBe(2)]
+  ),
+
+  test("separates an overtaking trip into its own route", () =>
+    val timetable = network(feed([
+      // departs first but arrives second, so the second trip overtakes it
+      t([
+        st("A", null, 1000),
+        st("B", 3000, null)
+      ]),
+      t([
+        st("A", null, 2000),
+        st("B", 2500, null)
+      ])
+    ]))["timetable"]
+
+    return [
+      expect(routeCount(timetable)).toBe(2),
+      expect(tripsOnRoute(timetable, 0)).toBe(1),
+      expect(tripsOnRoute(timetable, 1)).toBe(1)
+    ]
+  ),
+
+  test("separates a trip that overtakes at an intermediate call but not at the last", () =>
+    val timetable = network(feed([
+      t([
+        st("A", null, 1000),
+        st("B", 1500, 1600),
+        st("C", 2000, null)
+      ]),
+      // reaches B first, but is caught up with again by C
+      t([
+        st("A", null, 1100),
+        st("B", 1200, 1300),
+        st("C", 2100, null)
+      ])
+    ]))["timetable"]
+
+    return [
+      expect(routeCount(timetable)).toBe(2),
+      expect(tripsOnRoute(timetable, 0)).toBe(1),
+      expect(tripsOnRoute(timetable, 1)).toBe(1)
+    ]
+  ),
+
+  test("separates every overtaking trip, not just the first", () =>
+    val timetable = network(feed([
+      t([
+        st("A", null, 1000),
+        st("B", 4000, null)
+      ]),
+      t([
+        st("A", null, 2000),
+        st("B", 3500, null)
+      ]),
+      t([
+        st("A", null, 3000),
+        st("B", 3200, null)
+      ])
+    ]))["timetable"]
+
+    return [
+      expect(routeCount(timetable)).toBe(3),
+      expect(tripsOnRoute(timetable, 0)).toBe(1),
+      expect(tripsOnRoute(timetable, 1)).toBe(1),
+      expect(tripsOnRoute(timetable, 2)).toBe(1)
+    ]
+  ),
+
+  test("keeps trips that call at the same times on one route", () =>
+    val timetable = network(feed([
+      t([
+        st("A", null, 1000),
+        st("B", 1100, null)
+      ]),
+      t([
+        st("A", null, 1000),
+        st("B", 1100, null)
+      ])
+    ]))["timetable"]
+
+    return [
+      expect(routeCount(timetable)).toBe(1),
+      expect(tripsOnRoute(timetable, 0)).toBe(2)
+    ]
+  ),
+
+  test("lays the stop times out trip-major within each route", () =>
+    val routes = network(feed([
+      t([
+        st("A", null, 1000),
+        st("B", 1100, 1150),
+        st("C", 1200, null)
+      ]),
+      t([
+        st("A", null, 2000),
+        st("B", 2100, 2150),
+        st("C", 2200, null)
+      ])
+    ]))["timetable"]["routes"]
+    val numStops = routes["stopOffsets"][1] - routes["stopOffsets"][0]
+
+    return [
+      expect(numStops).toBe(3),
+      expect(routes["arrivals"]).toBe([1000, 1100, 1200, 2000, 2100, 2200]),
+      expect(routes["departures"]).toBe([1000, 1150, 1200, 2000, 2150, 2200]),
+      // second trip, third stop
+      expect(routes["arrivals"][routes["stopTimesBase"][0] + 1 * numStops + 2]).toBe(2200)
+    ]
+  ),
+
+  test("records where each route picks up and sets down", () =>
+    val routes = network(feed([
+      t([
+        st("A", null, 1000),
+        st("B", null, 1150),
+        st("C", 1200, null)
+      ])
+    ]))["timetable"]["routes"]
+
+    return [
+      expect(routes["stops"]).toBe([0, 1, 2]),
+      expect(routes["flags"]).toBe([PICK_UP, PICK_UP, DROP_OFF])
+    ]
+  ),
+
+  test("indexes the routes picking up at each stop, and where in the route they call", () =>
+    val built = network(feed([
+      t([
+        st("A", null, 1000),
+        st("B", 1100, 1150),
+        st("C", 1200, null)
+      ]),
+      t([
+        st("B", null, 2000),
+        st("C", 2100, null)
+      ])
+    ]))
+    val byStop = built["timetable"]["routesByStop"]
+    val routesAt = (idx: StopIdx) =>
+      range(byStop["offsets"][idx], byStop["offsets"][idx + 1]).map(i => [byStop["route"][i], byStop["position"][i]])
+    val none: Int32[][] = []
+
+    return [
+      // A is only picked up at, at position 0 of route 0
+      expect(routesAt(at(built, "A"))).toBe([[0, 0]]),
+      // B is picked up at position 1 of route 0 and position 0 of route 1
+      expect(routesAt(at(built, "B"))).toBe([[0, 1], [1, 0]]),
+      // C is a set down only stop, so no route picks up there
+      expect(routesAt(at(built, "C"))).toBe(none)
+    ]
+  ),
+
+  test("queues a route from the first call at a stop it visits twice", () =>
+    // A is called at twice, so a scan starting from A must start at the first call, not the second
+    val built = network(feed([
+      t([
+        st("A", null, 1000),
+        st("B", 1100, 1150),
+        st("A", 1200, 1250),
+        st("C", 1300, null)
+      ])
+    ]))
+    val byStop = built["timetable"]["routesByStop"]
+    val idx = at(built, "A")
+    val base = byStop["offsets"][idx]
+
+    return [
+      expect(byStop["offsets"][idx + 1] - base).toBe(1),
+      expect(byStop["route"][base]).toBe(0),
+      expect(byStop["position"][base]).toBe(0)
+    ]
+  ),
+
+  test("resolves transfer destinations to stop indexes", () =>
+    val built = network(feed(oneTrip(), { "A": [tf("A", "B", 120)] }))
+
+    return [
+      expect(transfersFrom(built["timetable"], at(built, "A"))).toBe([[at(built, "B"), 120]])
+    ]
+  ),
+
+  test("interns stops that are only reachable by transfer", () =>
+    val built = network(feed(oneTrip(), { "B": [tf("B", "C", 120)] }))
+
+    return [
+      expect(built["stopIds"]).toBe(["A", "B", "C"]),
+      expect(transfersFrom(built["timetable"], at(built, "B"))[0][0]).toBe(at(built, "C"))
+    ]
+  ),
+
+  test("defaults the interchange time to zero", () =>
+    val built = network(feed(oneTrip(), {}, { "B": 300 }))
+    val interchange = built["timetable"]["interchange"]
+
+    return [
+      expect(interchange[at(built, "A")]).toBe(0),
+      expect(interchange[at(built, "B")]).toBe(300)
+    ]
+  ),
+
+  test("names a stop by the code of the station it belongs to", () =>
+    val trips = [t([st("9100NRCH4", null, 1000), st("9100DISS1", 1030, null)])]
+
+    return [
+      expect(network(feed(trips, {}, {}, norwichAndDiss()))["stopIds"]).toBe(["NRW", "DIS"])
+    ]
+  ),
+
+  test("leaves the platform on the feed's stop time", () =>
+    val trips = [t([st("9100NRCH4", null, 1000), st("9100DISS1", 1030, null)])]
+    val built = network(feed(trips, {}, {}, norwichAndDiss()))
+
+    return [
+      expect(built["trips"][0]["stopTimes"].map(s => s["stop"])).toBe(["9100NRCH4", "9100DISS1"])
+    ]
+  ),
+
+  test("walks up through every level of grouping", () =>
+    val stops = indexStops([
+      stop("910GNRCH", "NRW", 1),
+      stop("9100NRCH4", "NRW", 0, "910GNRCH"),
+      stop("9100NRCH4A", "NRW", 4, "9100NRCH4"),
+      stop("910GDISS", "DIS", 1)
+    ])
+    val trips = [t([st("9100NRCH4A", null, 1000), st("910GDISS", 1030, null)])]
+
+    return [
+      expect(network(feed(trips, {}, {}, stops))["stopIds"]).toBe(["NRW", "DIS"])
+    ]
+  ),
+
+  test("falls back to the id of a stop with no code", () =>
+    val stops = indexStops([
+      stop("NRW", null),
+      stop("DIS", null)
+    ])
+    val trips = [t([st("NRW", null, 1000), st("DIS", 1030, null)])]
+
+    return [
+      expect(network(feed(trips, {}, {}, stops))["stopIds"]).toBe(["NRW", "DIS"])
+    ]
+  ),
+
+  test("stops walking rather than following a parent that is not in the feed", () =>
+    val stops = indexStops([
+      stop("9100NRCH4", "NRW", 0, "910GNRCH"),
+      stop("910GDISS", "DIS", 1)
+    ])
+    val trips = [t([st("9100NRCH4", null, 1000), st("910GDISS", 1030, null)])]
+
+    return [
+      expect(network(feed(trips, {}, {}, stops))["stopIds"]).toBe(["NRW", "DIS"])
+    ]
+  ),
+
+  test("rejects two stations sharing a code, which would plan them as one place", () =>
+    val stops = indexStops([
+      stop("910GNRCH", "NRW", 1),
+      stop("910GNRWICH", "NRW", 1)
+    ])
+    val rejected: Network | Error = {
+      "type": "error",
+      "message": "Stops 910GNRCH and 910GNRWICH both have the stop_code NRW, which identifies the station"
+    }
+
+    return [expect(createNetwork(feed([], {}, {}, stops))).toBe(rejected)]
+  ),
+
+  test("allows the platforms of a station to share its code", () =>
+    val stops = indexStops([
+      stop("910GNRCH", "NRW", 1),
+      stop("9100NRCH4", "NRW", 0, "910GNRCH"),
+      stop("9100NRCH5", "NRW", 0, "910GNRCH")
+    ])
+
+    return [expect(createNetwork(feed([], {}, {}, stops)) is Error).toBe(false)]
+  ),
+
+  test("plans with the calls a passenger can use, leaving the passing points on the trip", () =>
+    val passing = {
+      ...st("PAS", 1015, 1015),
+      "pickUp": false,
+      "dropOff": false
+    }
+    val built = network(feed([t([st("NRW", null, 1000), passing, st("DIS", 1030, null)])]))
+
+    return [
+      expect(built["stopIds"]).toBe(["NRW", "DIS"]),
+      expect(built["trips"][0]["stopTimes"].map(s => s["stop"])).toBe(["NRW", "PAS", "DIS"])
+    ]
+  ),
+
+  test("drops a trip that cannot be both boarded and alighted", () =>
+    val built = network(feed([
+      t([
+        st("NRW", null, 1000),
+        st("DIS", 1030, null)
+      ]),
+      t([st("NRW", null, 1000)])
+    ]))
+
+    return [expect(length(built["trips"])).toBe(1)]
+  ),
+
+  test("moves transfers and interchange onto the station", () =>
+    val stops = indexStops([
+      stop("910GNRCH", "NRW", 1),
+      stop("9100NRCH4", "NRW", 0, "910GNRCH"),
+      stop("910GDISS", "DIS", 1)
+    ])
+    val trips = [t([st("9100NRCH4", null, 1000), st("910GDISS", 1030, null)])]
+    val transfers: TransfersByOrigin = { "9100NRCH4": [tf("9100NRCH4", "910GDISS", 300)] }
+    val built = network(feed(trips, transfers, { "910GNRCH": 600 }, stops))
+    val from = at(built, "NRW")
+
+    return [
+      expect(built["timetable"]["interchange"][from]).toBe(600),
+      expect(transfersFrom(built["timetable"], from)[0][0]).toBe(at(built, "DIS"))
+    ]
+  ),
+
+  test("drops a transfer between two platforms of one station", () =>
+    val stops = indexStops([
+      stop("910GNRCH", "NRW", 1),
+      stop("9100NRCH4", "NRW", 0, "910GNRCH"),
+      stop("9100NRCH5", "NRW", 0, "910GNRCH"),
+      stop("910GDISS", "DIS", 1)
+    ])
+    val trips = [t([st("9100NRCH4", null, 1000), st("910GDISS", 1030, null)])]
+    val transfers: TransfersByOrigin = { "9100NRCH4": [tf("9100NRCH4", "9100NRCH5", 300)] }
+    val built = network(feed(trips, transfers, {}, stops))
+    val none: Int32[][] = []
+
+    return [expect(transfersFrom(built["timetable"], at(built, "NRW"))).toBe(none)]
+  ),
+
+  test("leaves the feed's trips exactly as it found them", () =>
+    val trips = [t([st("9100NRCH4", null, 1000), st("9100DISS1", 1030, null)])]
+    val once = network(feed(trips, {}, {}, norwichAndDiss()))
+    val twice = network(feed(trips, {}, {}, norwichAndDiss()))
+
+    return [
+      expect(twice["stopIds"]).toBe(once["stopIds"]),
+      expect(trips[0]["stopTimes"].map(s => s["stop"])).toBe(["9100NRCH4", "9100DISS1"])
+    ]
+  ),
+
+  test("adds the trip a passenger stays on across a coupling", () =>
+    val built = network(coupled())
+
+    return [
+      expect(length(built["trips"])).toBe(3),
+      expect(hasThroughTrip(built)).toBe(true)
+    ]
+  ),
+
+  test("keeps a coupled trip when planning for a single date", () =>
+    // a date outside the calendar, on which only the coupled trips are kept
+    val built = createNetwork(coupled(), day(2017, 6, 1))
+
+    return match built
+      is Error => [expect(built["message"]).toBe("")]
+      else => [expect(hasThroughTrip(built)).toBe(true)]
+  )
+]))

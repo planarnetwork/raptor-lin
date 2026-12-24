@@ -1,0 +1,154 @@
+// A range query that scans several departure times at once.
+//
+// RangeQuery has to be sequential: it scans, looks at what came back, and starts the next scan a
+// second after the earliest journey it found. Nothing can be started until the previous scan has
+// answered. The departure times it lands on are not a secret though, they are the times trips
+// leave the origin, and the timetable already holds those. Reading them up front turns the query
+// into a list of independent scans, which can be handed to as many threads as there are.
+//
+// The scans are run in batches the size of the pool, and the results are counted after each batch,
+// so a query that only wants a few journeys stops early. That is the reason for batching rather
+// than dispatching the whole day: the work wasted by stopping late is bounded by one batch instead
+// of by however much of the day is left.
+//
+// Differs from the original: there is no AsyncPlanner. The threads share one frozen network.
+
+import { StopID, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { getDateNumber } from "../../lin_modules/gtfs-lin/src/date-util"
+import { Network } from "../network/network"
+import { StopIdx } from "../network/timetable"
+import { NOT_COVERED, dayOffset } from "../network/trip-calendar"
+import { Journey } from "../results/journey"
+import { getResults } from "../results/journey-factory"
+import { ResultsFactory } from "../results/results-factory"
+import { JourneyFilter } from "../results/filter/journey-filter"
+import { createGroupStationDepartAfterQuery, plan } from "./group-station-depart-after-query"
+import { length, push, slice, sort } from "std/array"
+import { Date } from "std/datetime"
+import { ThreadPool, await, frozen, poolAsync, threadPool } from "std/async"
+import { for, map, range, reduce, while } from "std/iter"
+import { keys } from "std/object"
+
+val ONE_DAY: Int32 = 86400
+
+export type ParallelRangeQuery = { "kind": "parallelRange", "network": Network, "resultsFactory": ResultsFactory, "threads": Int32, "filters": JourneyFilter[], "pool": ThreadPool }
+
+// The network is frozen, so it must not be changed afterwards.
+export val createParallelRangeQuery = (network: Network, threads: Int32, filters: JourneyFilter[] = [], resultsFactory: ResultsFactory = getResults): ParallelRangeQuery | Error =>
+  if threads < 1 then
+    return {
+      "type": "error",
+      "message": "A ParallelRangeQuery needs at least one thread"
+    }
+
+  return {
+    "kind": "parallelRange",
+    "network": frozen(network),
+    "resultsFactory": resultsFactory,
+    "threads": threads,
+    "filters": filters,
+    "pool": threadPool(threads)
+  }
+
+// Add the times a journey could leave the origin to catch a trip departing the given stop, which
+// is the trip's departure less the time it takes to walk there.
+val collectDepartures = (network: Network, times: { Int32: Boolean }, stop: StopIdx, walk: Time, offset: Int32, from: Time, until: Time): Null =>
+  val routes = network["timetable"]["routes"]
+  val byStop = network["timetable"]["routesByStop"]
+  val stopOffsets = routes["stopOffsets"]
+  val tripOffsets = routes["tripOffsets"]
+  val runs = routes["calendar"]["runs"]
+
+  range(byStop["offsets"][stop], byStop["offsets"][stop + 1]).for(i =>
+    val route = byStop["route"][i]
+    val position = byStop["position"][i]
+    val stopsInRoute = stopOffsets[route + 1] - stopOffsets[route]
+    val base = routes["stopTimesBase"][route]
+
+    range(0, tripOffsets[route + 1] - tripOffsets[route]).for(t =>
+      val trip = tripOffsets[route] + t
+
+      if (runs[offset + (trip >> 3)] & 1u8 << (trip & 7)) != 0u8 then
+        val departure = routes["departures"][base + t * stopsInRoute + position] - walk
+
+        if departure >= from && departure < until then times[departure] = true
+    )
+  )
+
+// Every time a journey could leave the origin at, in order.
+//
+// A journey does not have to start on a vehicle at the origin, it can walk somewhere else and
+// board there, so the times trips leave the far end of a footpath count too, less the time the
+// walk takes.
+val departureTimes = (network: Network, origin: StopID, date: Date, from: Time, until: Time): Time[] =>
+  val stop = network["stopIndex"][origin]
+  val none: Time[] = []
+
+  if stop == null then return none
+
+  val transfers = network["timetable"]["transfers"]
+  val offset = dayOffset(network["timetable"]["routes"]["calendar"], getDateNumber(date))
+
+  if offset == NOT_COVERED then return none
+
+  val times: { Int32: Boolean } = {}
+
+  collectDepartures(network, times, stop, 0, offset, from, until)
+
+  range(transfers["offsets"][stop], transfers["offsets"][stop + 1]).for(i =>
+    collectDepartures(
+      network,
+      times,
+      transfers["destination"][i],
+      transfers["duration"][i],
+      offset,
+      from,
+      until
+    )
+  )
+
+  return keys(times).sort((a, b) => a - b)
+
+val applyFilters = (query: ParallelRangeQuery, journeys: Journey[]): Journey[] =>
+  query["filters"].reduce(journeys, (filtered, apply) => apply(filtered))
+
+// Plan journeys departing within the given range, stopping once maxResults of them have been
+// found rather than covering the whole range.
+export val plan = (query: ParallelRangeQuery, origin: StopID, destination: StopID, date: Date, time: Time = 1, endTime: Time = ONE_DAY, maxResults: Int32 = 2147483647): Journey[] | Error =>
+  val network = query["network"]
+  val resultsFactory = query["resultsFactory"]
+  val pool = query["pool"]
+  val departures = departureTimes(network, origin, date, time, endTime)
+  val results: Journey[] = []
+  var i = 0
+  var failure: Error | Null = null
+
+  while(() =>
+    return if i >= length(departures) then
+      false
+    else
+      val last = i + query["threads"]
+      val batch = departures.slice(i, if last < length(departures) then last else length(departures))
+      val scans = batch.map(departure =>
+        pool.poolAsync(() =>
+          createGroupStationDepartAfterQuery(network, resultsFactory).plan([origin], [destination], date, departure)
+        )
+      )
+
+      scans.for(scan =>
+        val found = await(scan)
+
+        match found
+          is Error => failure = found
+          else => found.for(journey => results.push(journey))
+      )
+
+      i = last
+      failure == null && length(applyFilters(query, results)) < maxResults
+  )
+
+  val error = failure
+
+  if error != null then return error
+
+  return applyFilters(query, results)

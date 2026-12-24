@@ -1,0 +1,46 @@
+import { createRaptorAlgorithm, scan } from "./raptor-algorithm"
+import { feed, network, st, t } from "../../test/unit/util"
+import { expect, run, suite, test, toBe } from "std/test"
+
+run(suite("TripScanner", [
+  test("finds a trip when a route is traversed again from an earlier stop", () =>
+    val trips = [
+      t([
+        st("A", null, 900),
+        st("M", 915, 915),
+        st("B", 930, 930),
+        st("C", 1000, null)
+      ]),
+      t([
+        st("A", null, 1000),
+        st("M", 1015, 1015),
+        st("B", 1030, 1030),
+        st("C", 1100, null)
+      ]),
+      t([
+        st("A", null, 1100),
+        st("M", 1115, 1115),
+        st("B", 1130, 1130),
+        st("C", 1200, null)
+      ]),
+      // reaches B, so the route above is first traversed from B, boarding its second trip
+      t([
+        st("O", null, 1000),
+        st("B", 1015, null)
+      ]),
+      // reaches A from B, so the route is traversed again from A a round later, where only its
+      // third trip can be caught. A scan position carried over from the traversal at B starts
+      // below that trip and finds nothing
+      t([
+        st("B", null, 1020),
+        st("A", 1040, null)
+      ])
+    ]
+    val built = network(feed(trips))
+    val raptor = createRaptorAlgorithm(built["timetable"])
+    val origin = built["stopIndex"]["O"] ?? -1
+    val scanned = raptor.scan([[origin, 900]], 20181016)
+
+    return [expect(scanned[1][built["stopIndex"]["M"] ?? -1]).toBe(1115)]
+  )
+]))

@@ -1,0 +1,347 @@
+// The timetable the algorithm scans, and the tables that turn the integers it works in back into
+// the feed's trips, transfers and stops.
+//
+// Differs from the original: a network is plain arrays and maps, so `frozen` shares one between
+// threads and there is no shared memory allocation. A feed that cannot be planned with is an Error.
+
+import { DateNumber, StopID, StopTime, Transfer, Trip } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { GTFSFeed } from "../../lin_modules/gtfs-lin/src/gtfs-loader"
+import { coupledTripIds } from "../../lin_modules/gtfs-lin/src/linked-trips"
+import { getDateNumber, getDayOfWeek } from "../../lin_modules/gtfs-lin/src/date-util"
+import { normalise } from "../../lin_modules/gtfs-lin/src/normalise"
+import { runsOn } from "../../lin_modules/gtfs-lin/src/service"
+import { NOT_COVERED, createTripCalendar, dayOffset, getCalendarWindow } from "./trip-calendar"
+import { DROP_OFF, PICK_UP, RouteIdx, StopIdx, Timetable, Transfers } from "./timetable"
+import { arrayAllocateFilled, length, push, slice, sortBy } from "std/array"
+import { Date } from "std/datetime"
+import { filter, find, flatten, for, map, range } from "std/iter"
+import { join } from "std/string"
+
+val DEFAULT_INTERCHANGE_TIME: Int32 = 0
+
+export type Network = {
+  "timetable": Timetable,
+  // Stop index to stop id, used to name a stop in a result
+  "stopIds": StopID[],
+  // Stop id to stop index, used to translate a query's origins
+  "stopIndex": { StopID: StopIdx },
+  // Feed stop id to the code of the station it belongs to
+  "stations": { StopID: StopID },
+  // Global trip index to the feed's trip, in the route major order the calendar is bit packed in
+  "trips": Trip[],
+  // Transfer index to the feed's transfer
+  "transfers": Transfer[]
+}
+
+// The position of a stop within a route that picks up there
+type StopRoute = { "route": RouteIdx, "position": Int32 }
+
+// Trips grouped into routes, before they are flattened into the timetable's arrays.
+type RouteGrouping = {
+  "stopIndex": { StopID: StopIdx },
+  "stopIds": StopID[],
+  // Stop sequence of each route
+  "routeStops": StopIdx[][],
+  // Trips on each route, in departure order
+  "routeTrips": Trip[][],
+  // Parallel to routeTrips, the usable calls of each trip
+  "routeCalls": StopTime[][][],
+  // For each stop, the routes picking up there, in ascending route order
+  "stopRoutePositions": StopRoute[][]
+}
+
+// Two trips belong to the same route when they call at the same stops in the same order with the
+// same pick up and set down pattern.
+val routeSignature = (stops: StopIdx[], calls: StopTime[]): String =>
+  calls
+    .map((stopTime, i) =>
+      "${stops[i]},${if stopTime["pickUp"] then 1 else 0}${if stopTime["dropOff"] then 1 else 0}"
+    )
+    .join("|")
+
+// A trip overtakes a route when it calls earlier than a trip already on it, at any of its calls.
+// Raptor walks a route's trips backwards and stops at the first that departs too early, which is
+// only sound if the trips are ordered at every call rather than just at the last one, so an
+// overtaking trip is put on a route of its own.
+//
+// Trips are added in departure order and none of them overtakes the route it is added to, so the
+// trip added last is the latest at every call and comparing against it is enough.
+val overtakes = (latest: StopTime[], calls: StopTime[]): Boolean =>
+  var p = 0
+  var overtaken = false
+
+  calls.for(stopTime =>
+    if stopTime["arrivalTime"] < latest[p]["arrivalTime"] || stopTime["departureTime"] < latest[p]["departureTime"] then
+      overtaken = true
+
+    p = p + 1
+  )
+
+  return overtaken
+
+// Record the position of a stop within a route, replacing a later call of the same route
+val setPosition = (entries: StopRoute[], route: RouteIdx, position: Int32): Null =>
+  val last = length(entries) - 1
+
+  if last >= 0 && entries[last]["route"] == route then
+    entries[last] = { "route": route, "position": position }
+  else
+    entries.push({ "route": route, "position": position })
+
+// Assign every stop and route a dense index and group the trips onto their routes.
+val groupTripsIntoRoutes = (trips: Trip[], calls: StopTime[][], order: Int32[], stations: { StopID: StopID }, transfers: Transfer[]): RouteGrouping =>
+  val stopIndex: { StopID: StopIdx } = {}
+  val stopIds: StopID[] = []
+  val stopRoutePositions: StopRoute[][] = []
+
+  val internStop = (stop: StopID): StopIdx =>
+    val id = stations[stop] ?? stop
+    val existing = stopIndex[id]
+
+    if existing != null then return existing
+
+    val index = length(stopIds)
+    stopIndex[id] = index
+    stopIds.push(id)
+    stopRoutePositions.push([])
+    return index
+
+  val routeIndex: { String: RouteIdx[] } = {}
+  val routeStops: StopIdx[][] = []
+  val routeTrips: Trip[][] = []
+  val routeCalls: StopTime[][][] = []
+  val routeLatestCalls: StopTime[][] = []
+
+  order.for(i =>
+    val tripCalls = calls[i]
+    val stops = tripCalls.map(stopTime => internStop(stopTime["stop"]))
+
+    val signature = routeSignature(stops, tripCalls)
+    val candidates = routeIndex[signature]
+    val found = if candidates == null then
+      null
+    else
+      candidates.find(r => !overtakes(routeLatestCalls[r], tripCalls))
+    val route = found ?? length(routeStops)
+
+    if found == null then
+      routeStops.push(stops)
+      routeTrips.push([])
+      routeCalls.push([])
+      routeLatestCalls.push(tripCalls)
+
+      if candidates == null then
+        routeIndex[signature] = [route]
+      else
+        candidates.push(route)
+
+      // walk backwards so that on a route calling at a stop twice, the earlier call wins
+      range(0, length(stops)).for(j =>
+        val p = length(stops) - 1 - j
+
+        if tripCalls[p]["pickUp"] then
+          setPosition(stopRoutePositions[stops[p]], route, p)
+      )
+
+    routeTrips[route].push(trips[i])
+    routeCalls[route].push(tripCalls)
+    routeLatestCalls[route] = tripCalls
+  )
+
+  // transfers can reach stops that no trip calls at, so they are interned after the trips
+  transfers.for(transfer =>
+    internStop(transfer["origin"])
+    internStop(transfer["destination"])
+  )
+
+  return {
+    "stopIndex": stopIndex,
+    "stopIds": stopIds,
+    "routeStops": routeStops,
+    "routeTrips": routeTrips,
+    "routeCalls": routeCalls,
+    "stopRoutePositions": stopRoutePositions
+  }
+
+// Flatten the transfers into the per stop slices the scan reads, keeping the index of each one so
+// a result can name the transfer it took.
+val indexTransfers = (transfers: Transfer[], stopIndex: { StopID: StopIdx }, numStops: Int32): Transfers =>
+  val offsets = arrayAllocateFilled(numStops + 1, 0)
+  val origins = transfers.map(transfer => stopIndex[transfer["origin"]] ?? 0)
+
+  origins.for(origin => offsets[origin + 1] = offsets[origin + 1] + 1)
+  range(0, numStops).for(stop => offsets[stop + 1] = offsets[stop + 1] + offsets[stop])
+
+  val count = length(transfers)
+  val index = arrayAllocateFilled(count, 0)
+  val destination = arrayAllocateFilled(count, 0)
+  val duration = arrayAllocateFilled(count, 0)
+  val from = arrayAllocateFilled(count, 0)
+  val until = arrayAllocateFilled(count, 0)
+  val next = offsets.slice(0)
+
+  transfers.for((transfer, i) =>
+    val at = next[origins[i]]
+    next[origins[i]] = at + 1
+
+    index[at] = i
+    destination[at] = stopIndex[transfer["destination"]] ?? 0
+    duration[at] = transfer["duration"]
+    from[at] = transfer["startTime"]
+    until[at] = transfer["endTime"]
+  )
+
+  return {
+    "offsets": offsets,
+    "index": index,
+    "destination": destination,
+    "duration": duration,
+    "from": from,
+    "until": until
+  }
+
+val buildNetwork = (feed: GTFSFeed): Network | Error =>
+  val input = normalise(feed)
+
+  if input is Error then return input
+
+  val trips = input["trips"]
+  val calls = input["calls"]
+  val transfers = input["transfers"]
+  val interchange = input["interchange"]
+  val order = range(0, length(trips)).sortBy(i => calls[i][0]["departureTime"])
+  val grouping = groupTripsIntoRoutes(trips, calls, order, input["stations"], transfers)
+
+  val stopIds = grouping["stopIds"]
+  val routeStopSeq = grouping["routeStops"]
+  val routeTrips = grouping["routeTrips"]
+  val routeCalls = grouping["routeCalls"]
+  val stopRoutePositions = grouping["stopRoutePositions"]
+
+  val numStops = length(stopIds)
+  val numRoutes = length(routeTrips)
+
+  // size each route's slice of the flat arrays. These are offsets arrays, so the last entry is the
+  // total length of the array being sliced.
+  val stopOffsets = arrayAllocateFilled(numRoutes + 1, 0)
+  val stopTimesBase = arrayAllocateFilled(numRoutes + 1, 0)
+  val tripOffsets = arrayAllocateFilled(numRoutes + 1, 0)
+
+  range(0, numRoutes).for(route =>
+    val stopsInRoute = length(routeStopSeq[route])
+
+    stopOffsets[route + 1] = stopOffsets[route] + stopsInRoute
+    stopTimesBase[route + 1] = stopTimesBase[route] + length(routeTrips[route]) * stopsInRoute
+    tripOffsets[route + 1] = tripOffsets[route] + length(routeTrips[route])
+  )
+
+  val routeStops = arrayAllocateFilled(stopOffsets[numRoutes], 0)
+  val flags = arrayAllocateFilled(stopOffsets[numRoutes], 0u8)
+  val arrivals = arrayAllocateFilled(stopTimesBase[numRoutes], 0)
+  val departures = arrayAllocateFilled(stopTimesBase[numRoutes], 0)
+
+  range(0, numRoutes).for(route =>
+    val stops = routeStopSeq[route]
+    val tripCalls = routeCalls[route]
+    val stopsBase = stopOffsets[route]
+
+    stops.for((stop, p) =>
+      routeStops[stopsBase + p] = stop
+      // pick up and set down are part of the route signature, so any trip gives the same answer
+      val call = tripCalls[0][p]
+      flags[stopsBase + p] = (if call["pickUp"] then PICK_UP else 0u8) | (if call["dropOff"] then DROP_OFF else 0u8)
+    )
+
+    tripCalls.for((call, t) =>
+      val base = stopTimesBase[route] + t * length(stops)
+
+      call.for((stopTime, p) =>
+        arrivals[base + p] = stopTime["arrivalTime"]
+        departures[base + p] = stopTime["departureTime"]
+      )
+    )
+  )
+
+  // invert routeStops to get the routes picking up at each stop
+  val byStopOffsets = arrayAllocateFilled(numStops + 1, 0)
+
+  range(0, numStops).for(stop =>
+    byStopOffsets[stop + 1] = byStopOffsets[stop] + length(stopRoutePositions[stop])
+  )
+
+  val byStopRoute = arrayAllocateFilled(byStopOffsets[numStops], 0)
+  val byStopPosition = arrayAllocateFilled(byStopOffsets[numStops], 0)
+
+  stopRoutePositions.for((entries, stop) =>
+    entries.for((entry, e) =>
+      byStopRoute[byStopOffsets[stop] + e] = entry["route"]
+      byStopPosition[byStopOffsets[stop] + e] = entry["position"]
+    )
+  )
+
+  val interchangeTimes = stopIds.map(stop => interchange[stop] ?? DEFAULT_INTERCHANGE_TIME)
+  val networkTrips = routeTrips.flatten()
+  val feedInfo = feed["feedInfo"]
+  val window = getCalendarWindow(feedInfo["startDate"], feedInfo["endDate"])
+
+  if window is Error then return window
+
+  return {
+    "timetable": {
+      "routes": {
+        "stopOffsets": stopOffsets,
+        "stops": routeStops,
+        "flags": flags,
+        "stopTimesBase": stopTimesBase,
+        "arrivals": arrivals,
+        "departures": departures,
+        "tripOffsets": tripOffsets,
+        "calendar": createTripCalendar(networkTrips, window[0], window[1])
+      },
+      "routesByStop": {
+        "offsets": byStopOffsets,
+        "route": byStopRoute,
+        "position": byStopPosition
+      },
+      "transfers": indexTransfers(transfers, grouping["stopIndex"], numStops),
+      "interchange": interchangeTimes
+    },
+    "stopIds": stopIds,
+    "stopIndex": grouping["stopIndex"],
+    "stations": input["stations"],
+    "trips": networkTrips,
+    "transfers": transfers
+  }
+
+// Build the timetable the algorithm scans, and the tables that turn its integers back into the
+// feed's trips, transfers and stops.
+//
+// The trips of a route are laid out in departure order and the scan relies on it to walk backwards
+// to the earliest reachable trip, so they are sorted here rather than by the caller.
+//
+// If a date is given the trips are filtered to those running on it first, which makes planning
+// faster at the cost of only being able to plan for that date.
+export val createNetwork = (feed: GTFSFeed, date: Date | Null = null): Network | Error =>
+  if date == null then return buildNetwork(feed)
+
+  val dateNumber = getDateNumber(date)
+  val dow = getDayOfWeek(dateNumber)
+  val coupled = coupledTripIds(feed["links"])
+
+  return buildNetwork({
+    ...feed,
+    "trips": feed["trips"].filter(trip =>
+      (coupled[trip["tripId"]] ?? false) || runsOn(trip["service"], dateNumber, dow)
+    )
+  })
+
+// An Error for a date the timetable has no calendar for, rather than quietly finding nothing
+export val checkCovered = (network: Network, date: DateNumber): Null | Error =>
+  val calendar = network["timetable"]["routes"]["calendar"]
+
+  if dayOffset(calendar, date) != NOT_COVERED then return null
+
+  return {
+    "type": "error",
+    "message": "The timetable covers ${calendar["startDate"]} to ${calendar["endDate"]}, so it cannot plan for ${date}"
+  }

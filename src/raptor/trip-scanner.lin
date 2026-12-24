@@ -1,0 +1,81 @@
+// Finds the trip to board on a route, for one date. Maintains the position of the last trip
+// returned in order to reduce plan time.
+//
+// The date's slice of the calendar is read in place, from its offset in the calendar.
+
+import { RouteCursor, departure, globalTrip } from "./route-cursor"
+import { DateNumber } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { Routes } from "../network/timetable"
+import { NOT_COVERED, dayOffset } from "../network/trip-calendar"
+import { arrayAllocateFilled } from "std/array"
+import { while } from "std/iter"
+
+// No trip on the route is reachable.
+export val NO_TRIP: Int32 = -1
+
+export type TripScanner = {
+  // Trip the route being traversed is scanned back from, which only ever moves earlier
+  "scanPosition": Int32,
+  // The calendar's bits, and where the date being scanned starts in them
+  "runs": UInt8[],
+  "base": Int32
+}
+
+export val createTripScanner = (routes: Routes, date: DateNumber): TripScanner =>
+  val calendar = routes["calendar"]
+  val offset = dayOffset(calendar, date)
+
+  return if offset == NOT_COVERED then
+    {
+      "scanPosition": 0,
+      "runs": arrayAllocateFilled(calendar["stride"], 0u8),
+      "base": 0
+    }
+  else
+    {
+      "scanPosition": 0,
+      "runs": calendar["runs"],
+      "base": offset
+    }
+
+// Start traversing the route the cursor is positioned on, scanning back from its last trip.
+//
+// The scan position is only valid for one traversal. The trip to board can only get earlier as
+// a route is walked, because a trip is only looked for at all where the stop can be reached
+// before the trip already boarded departs it, but a later traversal of the same route may start
+// at an earlier stop or a later time and need a trip further on than the last one found.
+export val startRoute = (scanner: TripScanner, cursor: RouteCursor): Null =>
+  scanner["scanPosition"] = cursor["numTrips"] - 1
+
+// The index of the earliest trip on the route the cursor is positioned on that can be boarded at
+// the given position, or NO_TRIP if there isn't one.
+export val earliestTrip = (scanner: TripScanner, cursor: RouteCursor, position: Int32, time: Int32): Int32 =>
+  val runs = scanner["runs"]
+  val base = scanner["base"]
+  var i = scanner["scanPosition"]
+  var lastFound = NO_TRIP
+
+  // iterate backwards through the trips on the route, starting where we last found a trip, until
+  // one is unreachable
+  while(() =>
+    return if i < 0 || departure(cursor, i, position) < time then
+      false
+    else
+      val trip = globalTrip(cursor, i)
+
+      // if it is reachable and the trip is running that day, update the last valid trip found
+      if (runs[base + (trip >> 3)] & 1 << (trip & 7)) != 0 then
+        lastFound = i
+
+      // if we found a trip, update the last found index, if we still haven't found a trip we can
+      // also update it as any subsequent scans will be for an earlier time. We can't update the
+      // index every time as there may be some services that are reachable but not running before
+      // the last found service and searching must continue from the last reachable point.
+      if lastFound == NO_TRIP || lastFound == i then
+        scanner["scanPosition"] = i
+
+      i = i - 1
+      true
+  )
+
+  return lastFound

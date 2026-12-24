@@ -1,0 +1,7 @@
+import { Network } from "../network/network"
+import { StopIdx } from "../network/timetable"
+import { ConnectionIndex } from "../raptor/connection"
+import { Journey } from "./journey"
+
+// Create results from the kConnections index
+export type ResultsFactory = (ConnectionIndex, StopIdx, Network) => Journey[]

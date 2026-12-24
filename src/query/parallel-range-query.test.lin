@@ -1,0 +1,104 @@
+import { ParallelRangeQuery, createParallelRangeQuery, plan } from "./parallel-range-query"
+import { createRangeQuery, plan } from "./range-query"
+import { getResults } from "../results/journey-factory"
+import { Journey } from "../results/journey"
+import { createMultipleCriteriaFilter } from "../results/filter/multiple-criteria-filter"
+import { day, feed, network, st, t, tf } from "../../test/unit/util"
+import { Network } from "../network/network"
+import { length, sort } from "std/array"
+import { for, map } from "std/iter"
+import { keys } from "std/object"
+import { expect, run, suite, test, toBe, toSatisfy } from "std/test"
+
+val date = day(2018, 10, 16)
+
+val trips = [
+  t([
+    st("A", null, 1000),
+    st("B", 1030, 1035),
+    st("C", 1100, null)
+  ]),
+  t([
+    st("A", null, 1200),
+    st("B", 1230, 1235),
+    st("C", 1300, null)
+  ]),
+  t([
+    st("A", null, 1400),
+    st("B", 1430, 1435),
+    st("C", 1500, null)
+  ]),
+  t([
+    st("A", null, 1600),
+    st("B", 1630, 1635),
+    st("C", 1700, null)
+  ])
+]
+
+val found = (results: Journey[] | Error): Journey[] =>
+  match results
+    is Error => []
+    else => results
+
+val departureTimes = (results: Journey[] | Error): Int32[] =>
+  val times: { Int32: Boolean } = {}
+
+  found(results).for(journey => times[journey["departureTime"]] = true)
+
+  return keys(times).sort((a, b) => a - b)
+
+// The journeys a parallel query finds between A and C, filtered where asked
+val planned = (built: Network, threads: Int32, origin: String = "A", maxResults: Int32 = 2147483647, filtered: Boolean = true): Journey[] | Error =>
+  val filters = if filtered then [createMultipleCriteriaFilter()] else []
+  val query = createParallelRangeQuery(built, threads, filters)
+
+  return match query
+    is Error => query
+    else => query.plan(origin, "C", date, 1, 2400, maxResults)
+
+run(suite("ParallelRangeQuery", [
+  test("finds the same departures as the sequential range query", () =>
+    val built = network(feed(trips))
+    val sequential = createRangeQuery(built, getResults, 1, [createMultipleCriteriaFilter()])
+    val expected = sequential.plan("A", "C", date, 1, 2400)
+    val actual = planned(built, 3)
+
+    return [
+      expect(departureTimes(actual)).toBe(departureTimes(expected)),
+      expect(departureTimes(actual)).toBe([1000, 1200, 1400, 1600])
+    ]
+  ),
+
+  test("stops once it has enough results", () =>
+    // the batch that reached the target is finished rather than abandoned, so a whole batch of
+    // departures is returned and never more than one batch beyond the target
+    val actual = found(planned(network(feed(trips)), 2, "A", 2))
+
+    return [expect(length(actual)).toSatisfy(count => count >= 2 && count < 4)]
+  ),
+
+  test("counts a departure reached on foot from the origin", () =>
+    val built = network(feed([t([st("B", null, 1000), st("C", 1100, null)])], { "A": [tf("A", "B", 60)] }))
+    val actual = found(planned(built, 2, "A", 2147483647, false))
+
+    return [
+      expect(length(actual)).toBe(1),
+      expect(actual.map(journey => journey["arrivalTime"])).toBe([1100])
+    ]
+  ),
+
+  test("returns nothing for an origin the feed has no stop for", () =>
+    val none: Journey[] = []
+
+    return [expect(planned(network(feed(trips)), 2, "XXX")).toBe(none)]
+  ),
+
+  test("needs at least one thread", () =>
+    val rejected: ParallelRangeQuery | Error = {
+      "type": "error",
+      "message": "A ParallelRangeQuery needs at least one thread"
+    }
+
+    return [expect(createParallelRangeQuery(network(feed(trips)), 0)).toBe(rejected)]
+  )
+]))

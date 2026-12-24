@@ -1,0 +1,63 @@
+// A view positioned on one route, holding the offsets its slices start at so that the scan works
+// in positions and trip numbers local to the route rather than indexes into the global arrays.
+//
+// It is a view, not a copy: every accessor reads through to the timetable. The offsets are
+// resolved once per route in `moveTo` rather than once per stop, and a cursor is reused across
+// routes instead of being allocated for each one.
+
+import { DROP_OFF, PICK_UP, RouteIdx, Routes, StopIdx } from "../network/timetable"
+
+export type RouteCursor = {
+  "routes": Routes,
+  "route": RouteIdx,
+  "stopsBase": Int32,
+  "timesBase": Int32,
+  "firstTrip": Int32,
+  // Number of stops on the route, which is also the stride of its arrivals and departures
+  "numStops": Int32,
+  "numTrips": Int32
+}
+
+export val createRouteCursor = (routes: Routes): RouteCursor =>
+  {
+    "routes": routes,
+    "route": -1,
+    "stopsBase": 0,
+    "timesBase": 0,
+    "firstTrip": 0,
+    "numStops": 0,
+    "numTrips": 0
+  }
+
+// Position the cursor on a route, resolving where its slice of each global array starts.
+export val moveTo = (cursor: RouteCursor, route: RouteIdx): Null =>
+  val routes = cursor["routes"]
+  val stopsBase = routes["stopOffsets"][route]
+  val firstTrip = routes["tripOffsets"][route]
+
+  cursor["route"] = route
+  cursor["stopsBase"] = stopsBase
+  cursor["numStops"] = routes["stopOffsets"][route + 1] - stopsBase
+  cursor["timesBase"] = routes["stopTimesBase"][route]
+  cursor["firstTrip"] = firstTrip
+  cursor["numTrips"] = routes["tripOffsets"][route + 1] - firstTrip
+
+export val stopAt = (cursor: RouteCursor, position: Int32): StopIdx =>
+  cursor["routes"]["stops"][cursor["stopsBase"] + position]
+
+// Whether the route takes passengers on at the given position
+export val canPickUp = (cursor: RouteCursor, position: Int32): Boolean =>
+  (cursor["routes"]["flags"][cursor["stopsBase"] + position] & PICK_UP) != 0u8
+
+// Whether the route sets passengers down at the given position
+export val canDropOff = (cursor: RouteCursor, position: Int32): Boolean =>
+  (cursor["routes"]["flags"][cursor["stopsBase"] + position] & DROP_OFF) != 0u8
+
+export val arrival = (cursor: RouteCursor, trip: Int32, position: Int32): Int32 =>
+  cursor["routes"]["arrivals"][cursor["timesBase"] + trip * cursor["numStops"] + position]
+
+export val departure = (cursor: RouteCursor, trip: Int32, position: Int32): Int32 =>
+  cursor["routes"]["departures"][cursor["timesBase"] + trip * cursor["numStops"] + position]
+
+// The route's nth trip in the global, route major numbering the calendar is bit packed in
+export val globalTrip = (cursor: RouteCursor, trip: Int32): Int32 => cursor["firstTrip"] + trip

@@ -1,0 +1,4 @@
+import { Journey } from "../journey"
+
+// Filter a number of journeys
+export type JourneyFilter = (Journey[]) => Journey[]

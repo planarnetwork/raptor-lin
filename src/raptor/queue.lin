@@ -1,0 +1,52 @@
+// Routes to scan, each mapped to the position in the route to start scanning from.
+//
+// The start positions are held in an array indexed by route and the routes touched are collected
+// as they are first seen, so iterating the queue does not walk every route in the network. Both
+// arrays are reused across rounds, resetting only the entries the last round used.
+
+import { RouteIdx, RoutesByStop, StopIdx } from "../network/timetable"
+import { arrayAllocateFilled } from "std/array"
+import { for, range } from "std/iter"
+
+val NOT_QUEUED: Int32 = -1
+
+export type RouteQueue = { "positions": Int32[], "queued": Int32[], "length": Int32 }
+
+export val createRouteQueue = (numRoutes: Int32): RouteQueue =>
+  {
+    "positions": arrayAllocateFilled(numRoutes, NOT_QUEUED),
+    "queued": arrayAllocateFilled(numRoutes, 0),
+    "length": 0
+  }
+
+// Replace the queue with the routes that pass through the given marked stops
+export val build = (queue: RouteQueue, routesByStop: RoutesByStop, markedStops: StopIdx[]): Null =>
+  val positions = queue["positions"]
+  val queued = queue["queued"]
+  val offsets = routesByStop["offsets"]
+  val routes = routesByStop["route"]
+  val routePositions = routesByStop["position"]
+
+  range(0, queue["length"]).for(i => positions[queued[i]] = NOT_QUEUED)
+
+  var size = 0
+
+  markedStops.for(stop =>
+    range(offsets[stop], offsets[stop + 1]).for(i =>
+      val route = routes[i]
+      val position = routePositions[i]
+
+      if positions[route] == NOT_QUEUED then
+        positions[route] = position
+        queued[size] = route
+        size = size + 1
+      else if position < positions[route] then
+        positions[route] = position
+    )
+  )
+
+  queue["length"] = size
+
+export val routeAt = (queue: RouteQueue, i: Int32): RouteIdx => queue["queued"][i]
+
+export val startPositionOf = (queue: RouteQueue, route: RouteIdx): Int32 => queue["positions"][route]

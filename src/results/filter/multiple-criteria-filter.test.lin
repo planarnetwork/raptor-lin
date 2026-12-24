@@ -1,0 +1,60 @@
+import { createMultipleCriteriaFilter } from "./multiple-criteria-filter"
+import { j, st } from "../../../test/unit/util"
+import { expect, run, suite, test, toBe } from "std/test"
+
+val apply = createMultipleCriteriaFilter()
+
+val through = (departs: Int32, atB: Int32, leavesB: Int32, arrives: Int32) =>
+  j([[st("A", null, departs), st("B", atB, leavesB), st("C", arrives, null)]])
+
+run(suite("MultipleCriteriaFilter", [
+  test("removes slower journeys", () =>
+    val journeys = [
+      through(1000, 1030, 1035, 1100),
+      through(900, 1030, 1035, 1100),
+      through(1100, 1130, 1135, 1200),
+      through(1200, 1230, 1235, 1300)
+    ]
+
+    return [
+      expect(apply(journeys)).toBe([
+        through(1000, 1030, 1035, 1100),
+        through(1100, 1130, 1135, 1200),
+        through(1200, 1230, 1235, 1300)
+      ])
+    ]
+  ),
+
+  test("keeps slower journeys if they have fewer changes", () =>
+    val change = j([[st("A", null, 1000), st("B", 1030, 1035)], [st("C", 1100, null)]])
+    val direct = j([[st("A", null, 900), st("C", 1100, null)]])
+    val journeys = [
+      change,
+      direct,
+      through(1100, 1130, 1135, 1200),
+      through(1200, 1230, 1235, 1300)
+    ]
+
+    return [
+      expect(apply(journeys)).toBe([direct, change, through(1100, 1130, 1135, 1200), through(1200, 1230, 1235, 1300)])
+    ]
+  ),
+
+  test("sorts journeys before filtering them", () =>
+    val journeys = [
+      through(1000, 1030, 1035, 1100),
+      through(900, 1030, 1035, 1100),
+      through(1100, 1130, 1135, 1200),
+      through(1200, 1230, 1235, 1300),
+      through(1200, 1230, 1235, 1330)
+    ]
+
+    return [
+      expect(apply(journeys)).toBe([
+        through(1000, 1030, 1035, 1100),
+        through(1100, 1130, 1135, 1200),
+        through(1200, 1230, 1235, 1300)
+      ])
+    ]
+  )
+]))

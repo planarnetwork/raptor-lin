@@ -1,0 +1,61 @@
+import { ParallelDepartAfterQuery, createParallelDepartAfterQuery, plan } from "./parallel-depart-after-query"
+import { createDepartAfterQuery, plan } from "./depart-after-query"
+import { getResults } from "../results/journey-factory"
+import { Journey } from "../results/journey"
+import { day, feed, network, st, t } from "../../test/unit/util"
+import { await } from "std/async"
+import { expect, run, suite, test, toBe } from "std/test"
+
+val date = day(2018, 10, 16)
+
+val trips = [
+  t([
+    st("A", null, 1000),
+    st("B", 1030, 1035),
+    st("C", 1100, null)
+  ]),
+  t([
+    st("A", null, 1200),
+    st("B", 1230, 1235),
+    st("C", 1300, null)
+  ])
+]
+
+run(suite("ParallelDepartAfterQuery", [
+  test("returns what the query it dispatches to returns", () =>
+    val built = network(feed(trips))
+    val expected = createDepartAfterQuery(built, getResults).plan("A", "C", date, 900)
+    val parallel = createParallelDepartAfterQuery(built, getResults, 1)
+
+    return match parallel
+      is Error => [expect(parallel["message"]).toBe("")]
+      else => [expect(await(parallel.plan("A", "C", date, 900))).toBe(expected)]
+  ),
+
+  test("answers again after a query fails", () =>
+    val parallel = createParallelDepartAfterQuery(network(feed(trips)), getResults, 1)
+    val rejected: Journey[] | Error = {
+      "type": "error",
+      "message": "The timetable covers 20180101 to 20201231, so it cannot plan for 20310418"
+    }
+
+    return match parallel
+      is Error => [expect(parallel["message"]).toBe("")]
+      else =>
+        [
+          expect(await(parallel.plan("A", "C", day(2031, 4, 18), 900))).toBe(rejected),
+          expect(await(parallel.plan("A", "C", day(2031, 4, 18), 900))).toBe(rejected)
+        ]
+  ),
+
+  test("needs at least one thread", () =>
+    val rejected: ParallelDepartAfterQuery | Error = {
+      "type": "error",
+      "message": "A ParallelDepartAfterQuery needs at least one thread"
+    }
+
+    return [
+      expect(createParallelDepartAfterQuery(network(feed(trips)), getResults, 0)).toBe(rejected)
+    ]
+  )
+]))

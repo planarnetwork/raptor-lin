@@ -1,0 +1,72 @@
+import { RouteQueue, build, createRouteQueue, routeAt, startPositionOf } from "./queue"
+import { RoutesByStop } from "../network/timetable"
+import { length, push } from "std/array"
+import { for, map, range } from "std/iter"
+import { expect, run, suite, test, toBe } from "std/test"
+
+val StopA = 0
+val StopB = 1
+val RouteA = 0
+val RouteB = 1
+val RouteC = 2
+
+// For each stop, the routes picking up there and the position of that stop within each of them.
+val routesByStop = (stops: [Int32, Int32][][]): RoutesByStop =>
+  val offsets: Int32[] = []
+  val routes: Int32[] = []
+  val positions: Int32[] = []
+
+  stops.for(stop =>
+    offsets.push(routes.length())
+
+    stop.for(entry =>
+      routes.push(entry[0])
+      positions.push(entry[1])
+    )
+  )
+
+  offsets.push(routes.length())
+
+  return {
+    "offsets": offsets,
+    "route": routes,
+    "position": positions
+  }
+
+val contentsOf = (queue: RouteQueue): [Int32, Int32][] =>
+  range(0, queue["length"]).map(i =>
+    val route = queue.routeAt(i)
+
+    return [route, queue.startPositionOf(route)]
+  )
+
+run(suite("RouteQueue", [
+  test("enqueues stops", () =>
+    val queue = createRouteQueue(3)
+
+    queue.build(routesByStop([[[RouteA, 1], [RouteB, 2]], [[RouteB, 1], [RouteC, 1]]]), [StopA, StopB])
+
+    return [expect(contentsOf(queue)).toBe([[RouteA, 1], [RouteB, 1], [RouteC, 1]])]
+  ),
+
+  test("picks the earliest stop on the route", () =>
+    val queue = createRouteQueue(3)
+
+    queue.build(routesByStop([[[RouteA, 1], [RouteB, 1]], [[RouteB, 2], [RouteC, 1]]]), [StopB, StopA])
+
+    return [expect(contentsOf(queue)).toBe([[RouteB, 1], [RouteC, 1], [RouteA, 1]])]
+  ),
+
+  test("replaces the previous round's contents when it is rebuilt", () =>
+    val queue = createRouteQueue(3)
+    val routes = routesByStop([
+      [[RouteA, 1], [RouteB, 2]],
+      [[RouteB, 1], [RouteC, 1]]
+    ])
+
+    queue.build(routes, [StopA, StopB])
+    queue.build(routes, [StopB])
+
+    return [expect(contentsOf(queue)).toBe([[RouteB, 1], [RouteC, 1]])]
+  )
+]))

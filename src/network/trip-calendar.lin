@@ -1,0 +1,111 @@
+// Which trips run on which date, as a bit per trip per day.
+//
+// The scan checks this for every trip it considers, so the calendar is resolved up front rather
+// than evaluated during a query: the day of week, the date range and the exceptions are all folded
+// into the bit while the timetable is being built.
+//
+// Days are stored one after another, so the trips of a route sit next to each other within a day
+// and the check is a single byte read.
+//
+// Services are told apart by their `key` rather than by object identity, and the functions that
+// can reject their input return an Error rather than throwing.
+
+import { DateNumber, Trip } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { ServiceCalendar, runsOn } from "../../lin_modules/gtfs-lin/src/service"
+import { addDays, daysBetween, getDateNumber, getDayOfWeek } from "../../lin_modules/gtfs-lin/src/date-util"
+import { arrayAllocateFilled, length, push } from "std/array"
+import { today } from "std/datetime"
+import { for, range } from "std/iter"
+
+// How long a feed is assumed to cover when it does not say
+val DEFAULT_DAYS: Int32 = 120
+
+// Returned by dayOffset for a date outside the period the calendar covers
+export val NOT_COVERED: Int32 = -1
+
+export type TripCalendar = {
+  // First date the calendar covers
+  "startDate": DateNumber,
+  // Last date the calendar covers
+  "endDate": DateNumber,
+  // Bytes per day, which is one bit per trip rounded up
+  "stride": Int32,
+  // Day major bit per trip: runs[day * stride + (trip >> 3)] & (1 << (trip & 7))
+  "runs": UInt8[]
+}
+
+export val createTripCalendar = (trips: Trip[], startDate: DateNumber, endDate: DateNumber): TripCalendar =>
+  val days = daysBetween(startDate, endDate) + 1
+  val stride = (length(trips) + 7) >> 3
+  val runs = arrayAllocateFilled(days * stride, 0u8)
+
+  // there are far fewer services than trips, so each one is only evaluated once per day
+  val services: ServiceCalendar[] = []
+  val serviceIndex: { String: Int32 } = {}
+  val tripService = arrayAllocateFilled(length(trips), 0)
+
+  trips.for((trip, t) =>
+    val service = trip["service"]
+    val index = serviceIndex[service["key"]] ?? length(services)
+
+    if index == length(services) then
+      serviceIndex[service["key"]] = index
+      services.push(service)
+
+    tripService[t] = index
+  )
+
+  val running = arrayAllocateFilled(length(services), false)
+
+  range(0, days).for(day =>
+    val date = addDays(startDate, day)
+    val dow = getDayOfWeek(date)
+
+    services.for((service, s) => running[s] = runsOn(service, date, dow))
+
+    val base = day * stride
+
+    range(0, length(trips)).for(trip =>
+      if running[tripService[trip]] then
+        val at = base + (trip >> 3)
+        runs[at] = runs[at] | 1u8 << (trip & 7)
+    )
+  )
+
+  return {
+    "startDate": startDate,
+    "endDate": endDate,
+    "stride": stride,
+    "runs": runs
+  }
+
+// The period a feed covers, taken from feed_info where it gives one.
+//
+// Both dates are optional and independent in GTFS, so a feed may give only the end of its period.
+// Anchoring the default length on whichever date it does give keeps the window over the feed
+// rather than over today.
+export val getCalendarWindow = (startDate: DateNumber | Null, endDate: DateNumber | Null): [DateNumber, DateNumber] | Error =>
+  val start: DateNumber = if startDate != null then
+    startDate
+  else if endDate != null then
+    addDays(endDate, -DEFAULT_DAYS)
+  else
+    getDateNumber(today())
+  val end: DateNumber = endDate ?? addDays(start, DEFAULT_DAYS)
+
+  return if end < start then
+    {
+      "type": "error",
+      "message": "A feed cannot end before it starts, feed_info covers ${start} to ${end}"
+    }
+  else
+    [start, end]
+
+// Offset of a date's slice of runs, or NOT_COVERED if the calendar does not reach it
+export val dayOffset = (calendar: TripCalendar, date: DateNumber): Int32 =>
+  val day = daysBetween(calendar["startDate"], date)
+
+  return if day < 0 || date > calendar["endDate"] then
+    NOT_COVERED
+  else
+    day * calendar["stride"]

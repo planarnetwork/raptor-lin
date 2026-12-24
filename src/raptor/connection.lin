@@ -1,0 +1,61 @@
+// Legs as the scan records them, and the functions that turn them back into the feed's terms,
+// which is only worth doing for a journey that is actually returned.
+//
+// Differs from the original: a connection is a record rather than a tuple, and the index is by
+// round and then by stop, so a scan allocates one array a round rather than one a stop. A leg on
+// foot and a leg on a vehicle are told apart with `match`, so there is no isTransfer.
+
+import { StopID, StopTime, Trip } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { isCall } from "../../lin_modules/gtfs-lin/src/normalise"
+import { Network } from "../network/network"
+import { RouteIdx, StopIdx } from "../network/timetable"
+import { length, slice } from "std/array"
+import { for } from "std/iter"
+
+// A leg taken on a vehicle: the route, the trip on it, and the positions boarded and alighted at.
+export type Connection = { "route": RouteIdx, "trip": Int32, "from": Int32, "to": Int32 }
+
+// A leg taken on foot, as an index into Network.transfers
+export type TransferIdx = Int32
+
+// The connection that gave the best arrival at each stop in each round, indexed by round and then
+// by stop. Null where the round did not reach the stop.
+export type ConnectionIndex = (Connection | TransferIdx | Null)[][]
+
+// The stop the connection was boarded at
+export val originIndexOf = (network: Network, connection: Connection): StopIdx =>
+  val routes = network["timetable"]["routes"]
+
+  return routes["stops"][routes["stopOffsets"][connection["route"]] + connection["from"]]
+
+// The stop the connection was boarded at, as the feed names it
+export val originOf = (network: Network, connection: Connection): StopID =>
+  network["stopIds"][originIndexOf(network, connection)]
+
+// The feed's trip the connection was made on
+export val tripOf = (network: Network, connection: Connection): Trip => network["trips"][connection["trip"]]
+
+// Where in the trip's stop times the given call is.
+//
+// The algorithm numbers the calls of a route from zero, skipping the passing points, so position
+// `p` is the `p + 1`th call. Nothing has to be stored to undo that, since whether a stop time is
+// a call is a property of the stop time.
+val callAt = (trip: Trip, position: Int32): Int32 =>
+  var calls = 0
+  var found = -1
+
+  trip["stopTimes"].for((stopTime, i) =>
+    if isCall(stopTime) then
+      if calls == position then found = i
+
+      calls = calls + 1
+  )
+
+  return found
+
+// The stop times the connection covers, from the call boarded at to the call alighted at,
+// including the passing points between them.
+export val stopTimesOf = (network: Network, connection: Connection): StopTime[] =>
+  val trip = tripOf(network, connection)
+
+  return trip["stopTimes"].slice(callAt(trip, connection["from"]), callAt(trip, connection["to"]) + 1)

@@ -1,0 +1,150 @@
+// Implementation of Raptor that searches for journeys between a set of origins and destinations.
+//
+// Only returns results from a single pass of the Raptor algorithm.
+//
+// Differs from the original: a date the timetable does not cover is an Error, the date passed in is
+// left alone, and journeys over more than three days are stitched in day order.
+
+import { StopID, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { getDateNumber } from "../../lin_modules/gtfs-lin/src/date-util"
+import { Network, checkCovered } from "../network/network"
+import { NOT_REACHED, StopIdx } from "../network/timetable"
+import { ConnectionIndex } from "../raptor/connection"
+import { RaptorAlgorithm, createRaptorAlgorithm, scan } from "../raptor/raptor-algorithm"
+import { Arrivals, Origins } from "../raptor/scan-results"
+import { Journey } from "../results/journey"
+import { ResultsFactory } from "../results/results-factory"
+import { JourneyFilter } from "../results/filter/journey-filter"
+import { length, push } from "std/array"
+import { Date, addDays } from "std/datetime"
+import { filter, flatMap, for, map, range, reduce, some, while } from "std/iter"
+
+export type GroupStationDepartAfterQuery = { "kind": "group", "network": Network, "resultsFactory": ResultsFactory, "maxSearchDays": Int32, "filters": JourneyFilter[], "raptor": RaptorAlgorithm }
+
+export val createGroupStationDepartAfterQuery = (network: Network, resultsFactory: ResultsFactory, maxSearchDays: Int32 = 3, filters: JourneyFilter[] = []): GroupStationDepartAfterQuery =>
+  {
+    "kind": "group",
+    "network": network,
+    "resultsFactory": resultsFactory,
+    "maxSearchDays": maxSearchDays,
+    "filters": filters,
+    "raptor": createRaptorAlgorithm(network["timetable"])
+  }
+
+// Take all the stops visited and set the departure time for the next day as the best arrival time
+// at that stop minus 1 day. This prevents invalid departures where the arrival time at a stop is
+// greater than 24 hours, e.g. arriving at 28:30 but departing at 04:00 the next day.
+val getFoundStations = (kConnections: ConnectionIndex, bestArrivals: Arrivals): Origins =>
+  val origins: Origins = []
+
+  range(0, length(bestArrivals)).for(stop =>
+    if bestArrivals[stop] != NOT_REACHED && kConnections.some(round => round[stop] != null) then
+      val time = bestArrivals[stop] - 86400
+      origins.push([stop, if time < 1 then 1 else time])
+  )
+
+  return origins
+
+val toStopIndexes = (query: GroupStationDepartAfterQuery, stops: StopID[]): StopIdx[] =>
+  val indexes: StopIdx[] = []
+
+  stops.for(stop =>
+    val index = query["network"]["stopIndex"][stop]
+
+    if index != null then indexes.push(index)
+  )
+
+  return indexes
+
+// Each origin once, at the departure time
+val originsOf = (stops: StopIdx[], time: Time): Origins =>
+  val seen: { Int32: Boolean } = {}
+  val origins: Origins = []
+
+  stops.for(stop =>
+    if seen[stop] == null then
+      seen[stop] = true
+      origins.push([stop, time])
+  )
+
+  return origins
+
+// Add journey B to the end of journey A and correct the arrival / departure times
+val mergeJourneys = (journeyA: Journey, journeyB: Journey): Journey =>
+  {
+    "legs": [...journeyA["legs"], ...journeyB["legs"]],
+    "departureTime": journeyA["departureTime"],
+    "arrivalTime": journeyB["arrivalTime"] + 86400
+  }
+
+// Take the current list of journeys and prepend results based on the given kConnections
+val completeJourneys = (query: GroupStationDepartAfterQuery, results: Journey[], kConnections: ConnectionIndex): Journey[] =>
+  val network = query["network"]
+  val getResults = query["resultsFactory"]
+
+  return results.flatMap(journeyB =>
+    // find some results to the origin of that result and merge them together
+    val origin = network["stopIndex"][journeyB["legs"][0]["origin"]] ?? 0
+
+    return getResults(kConnections, origin, network).map(journeyA => mergeJourneys(journeyA, journeyB))
+  )
+
+// Create journeys that may span multiple days by stitching together multiple kConnection results
+// into individual journeys.
+val getJourneysFromConnections = (query: GroupStationDepartAfterQuery, kConnections: ConnectionIndex, prevConnections: ConnectionIndex[], destinations: StopIdx[]): Journey[] =>
+  val network = query["network"]
+  val getResults = query["resultsFactory"]
+  val initialResults: Journey[] = destinations
+    .filter(d => kConnections.some(round => round[d] != null))
+    .flatMap(d => getResults(kConnections, d, network))
+  val days = length(prevConnections)
+
+  // work back through each previous day pre-pending journeys
+  return range(0, days).reduce(
+    initialResults,
+    (journeys, i) => completeJourneys(query, journeys, prevConnections[days - 1 - i])
+  )
+
+// Plan as `plan` does, also returning the last date searched
+export val planFrom = (query: GroupStationDepartAfterQuery, origins: StopID[], destinations: StopID[], date: Date, time: Time): [Journey[], Date] | Error =>
+  val covered = checkCovered(query["network"], getDateNumber(date))
+
+  if covered is Error then return covered
+
+  // the algorithm works in stop indexes, the query in the ids the caller knows
+  var originTimes = originsOf(toStopIndexes(query, origins), time)
+  val destinationIndexes = toStopIndexes(query, destinations)
+  val connectionIndexes: ConnectionIndex[] = []
+  var day = date
+  var results: Journey[] = []
+  var searched = 0
+
+  // if no results are found then increment the day and keep searching until results have been
+  // found or the maximum number of days has been reached
+  while(() =>
+    return if searched >= query["maxSearchDays"] || length(results) > 0 then
+      false
+    else
+      val found = scan(query["raptor"], originTimes, getDateNumber(day))
+
+      results = getJourneysFromConnections(query, found[0], connectionIndexes, destinationIndexes)
+
+      if length(results) == 0 then
+        // reset the origin departure times, and increment the day by one
+        originTimes = getFoundStations(found[0], found[1])
+        day = addDays(day, 1)
+        connectionIndexes.push(found[0])
+
+      searched = searched + 1
+      true
+  )
+
+  return [query["filters"].reduce(results, (journeys, apply) => apply(journeys)), day]
+
+// Plan a journey between the origin and destination set of stops on the given date and time
+export val plan = (query: GroupStationDepartAfterQuery, origins: StopID[], destinations: StopID[], date: Date, time: Time): Journey[] | Error =>
+  val planned = planFrom(query, origins, destinations, date, time)
+
+  return match planned
+    is Error => planned
+    else => planned[0]

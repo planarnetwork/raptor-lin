@@ -1,0 +1,25 @@
+// Implementation of Raptor that searches for journeys departing after a specific time.
+//
+// Only returns results from a single pass of the Raptor algorithm.
+
+import { StopID, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { Network } from "../network/network"
+import { Journey } from "../results/journey"
+import { ResultsFactory } from "../results/results-factory"
+import { GroupStationDepartAfterQuery, createGroupStationDepartAfterQuery, plan } from "./group-station-depart-after-query"
+import { Date } from "std/datetime"
+
+export type DepartAfterQuery = { "kind": "departAfter", "groupQuery": GroupStationDepartAfterQuery }
+
+export val createDepartAfterQuery = (network: Network, resultsFactory: ResultsFactory, maxSearchDays: Int32 = 3): DepartAfterQuery =>
+  {
+    "kind": "departAfter",
+    "groupQuery": createGroupStationDepartAfterQuery(network, resultsFactory, maxSearchDays)
+  }
+
+// Plan a journey between the origin and destination on the given date and time.
+//
+// The origin and destination sets of a GroupStationDepartAfterQuery are a single station each. No
+// filters are applied.
+export val plan = (query: DepartAfterQuery, origin: StopID, destination: StopID, date: Date, time: Time): Journey[] | Error =>
+  plan(query["groupQuery"], [origin], [destination], date, time)
