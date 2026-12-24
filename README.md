@@ -21,6 +21,14 @@ Additional features not in the paper implementation:
  - Taking a footpath counts towards the number of changes (journey legs)
  - Journeys are planned between stations, and platforms are retained for display
 
+## Known issues
+
+There is no release yet. With Lin 2.0.3 two compiler faults remain:
+
+- Calling `plan` on a `DepartAfterQuery` or either parallel query stops the compiler with an internal
+  error, so their specs fail. `GroupStationDepartAfterQuery` and `RangeQuery` are not affected.
+- The parallel queries crash when they run: a frozen network cannot be read.
+
 ## Installation
 
 It works with any well-formed GTFS data set. A package is a folder of Lin files under
@@ -167,6 +175,25 @@ planned it as.
 The timetable holds a calendar for a fixed period, taken from `feed_info.txt` where the feed gives
 one and 120 days from today where it does not. Planning for a date outside that period returns an
 `Error` rather than quietly finding nothing.
+
+## Performance
+
+`test/performance.lin` against the same steps on `raptor-journey-planner` 5.2.0, on a GB rail feed:
+24 group queries at 10:00, three times over. Both return 504 journeys. Best of five runs of each.
+
+|                  | raptor-lin | original (Node 26.15.1) |
+|------------------|-----------:|------------------------:|
+| Load the feed    |     982 ms |                 2606 ms |
+| Pre-processing   |     582 ms |                  888 ms |
+| Planning         |     603 ms |                  758 ms |
+| Peak memory      |     355 MB |                  602 MB |
+
+Lin 2.0.3, AMD Threadripper 9980X, Linux 7.0. The figures are provisional: the machine's load
+average was between 40 and 50 while they were taken.
+
+```sh
+LIN_LINKER=system lin run test/performance.lin gtfs.zip 2027-01-06
+```
 
 ## Differences from the original
 
