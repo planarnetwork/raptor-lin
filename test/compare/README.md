@@ -17,3 +17,17 @@ again at 10:00 with the multiple criteria filter, and six range queries, each ru
 in parallel. `queries.mjs` and `queries.lin` hold the same lists.
 
 On the GB rail feed for 2027-01-06 all 132 queries give the same 935 journeys, line for line.
+
+Before a release
+----------------
+
+`query-times.lin` runs the group and range queries with the multiple criteria filter and writes
+only their time. Run it on the last release and on the change, and compare both the times and the
+instructions. Anything over 2% up needs a reason.
+
+```sh
+lin build test/compare/query-times.lin -o query-times
+./query-times gtfs.zip 2027-01-06
+LIN_NO_AVX512=1 lin build test/compare/query-times.lin -o query-counts
+valgrind --tool=callgrind ./query-counts gtfs.zip 2027-01-06
+```
