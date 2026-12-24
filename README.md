@@ -21,14 +21,6 @@ Additional features not in the paper implementation:
  - Taking a footpath counts towards the number of changes (journey legs)
  - Journeys are planned between stations, and platforms are retained for display
 
-## Known issues
-
-There is no release yet. With Lin 2.0.3 two compiler faults remain:
-
-- Calling `plan` on a `DepartAfterQuery` or either parallel query stops the compiler with an internal
-  error, so their specs fail. `GroupStationDepartAfterQuery` and `RangeQuery` are not affected.
-- The parallel queries crash when they run: a frozen network cannot be read.
-
 ## Installation
 
 It works with any well-formed GTFS data set. A package is a folder of Lin files under
