@@ -1,0 +1,79 @@
+// The queries of queries.mjs
+
+export type GroupQuery = { "origins": String[], "destinations": String[] }
+
+export type RangeSearch = { "origin": String, "destination": String, "from": Int32, "until": Int32 }
+
+val london: String[] = [
+  "EUS",
+  "MYB",
+  "STP",
+  "PAD",
+  "BFR",
+  "CTK",
+  "CST",
+  "CHX",
+  "LBG",
+  "WAE",
+  "VIC",
+  "VXH",
+  "WAT",
+  "OLD",
+  "MOG",
+  "KGX",
+  "LST",
+  "FST"
+]
+val birmingham: String[] = ["BHM", "BMO", "BSW", "BHI"]
+val manchester: String[] = ["MCO", "MAN", "MCV", "EXD"]
+val liverpool: String[] = ["LVC", "LVJ", "LIV"]
+
+val group = (origins: String[], destinations: String[]): GroupQuery => { "origins": origins, "destinations": destinations }
+
+val search = (origin: String, destination: String, from: Int32, until: Int32): RangeSearch =>
+  {
+    "origin": origin,
+    "destination": destination,
+    "from": from,
+    "until": until
+  }
+
+export val groupQueries: GroupQuery[] = [
+  group(["MRF", "LVC", "LVJ", "LIV"], ["NRW"]),
+  group(["TBW", "PDW"], ["HGS"]),
+  group(["PDW", "MRN"], liverpool),
+  group(["PDW", "AFK"], ["NRW"]),
+  group(["PDW"], birmingham),
+  group(["PNZ"], ["DIS"]),
+  group(["YRK"], ["DIS"]),
+  group(["WEY"], ["RDG"]),
+  group(["YRK"], ["NRW"]),
+  group(birmingham, manchester),
+  group(birmingham, ["EDB"]),
+  group(["COV", "RUG"], ["MAN", "MCV"]),
+  group(["YRK"], manchester),
+  group(["STA"], ["PBO"]),
+  group(["PNZ"], ["EDB"]),
+  group(["RDG"], ["IPS"]),
+  group(["DVP"], birmingham),
+  group(["BXB"], ["DVP"]),
+  group(manchester, ["CBW", "CBE"]),
+  group(manchester, london),
+  group(birmingham, london),
+  group(["ORP"], london),
+  group(["EDB"], london),
+  group(["CBE", "CBW"], london)
+]
+
+export val times: Int32[] = [18000, 36000, 63000, 82800]
+
+export val filteredTimes: Int32[] = [36000]
+
+export val rangeQueries: RangeSearch[] = [
+  search("NRW", "LST", 1, 86400),
+  search("PNZ", "EDB", 1, 86400),
+  search("YRK", "NRW", 25200, 43200),
+  search("ORP", "EUS", 25200, 36000),
+  search("BHM", "MAN", 57600, 72000),
+  search("WEY", "RDG", 1, 86400)
+]

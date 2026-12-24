@@ -1,0 +1,106 @@
+// Runs the comparison queries on raptor-lin and prints every journey in canonical text.
+//
+//   LIN_LINKER=system lin run test/compare/port.lin <gtfs.zip> <yyyy-mm-dd>
+
+import { loadGTFS } from "../../lin_modules/gtfs-lin/src/gtfs-loader"
+import { createNetwork, Network } from "../../src/network/network"
+import { getResults } from "../../src/results/journey-factory"
+import { Journey, TimetableLeg } from "../../src/results/journey"
+import { Transfer } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { createMultipleCriteriaFilter } from "../../src/results/filter/multiple-criteria-filter"
+import { createGroupStationDepartAfterQuery, plan } from "../../src/query/group-station-depart-after-query"
+import { createRangeQuery, plan } from "../../src/query/range-query"
+import { createParallelRangeQuery, plan } from "../../src/query/parallel-range-query"
+import { filteredTimes, groupQueries, rangeQueries, times } from "./queries"
+import { Date, date } from "std/datetime"
+import { args, exit, print, printErr } from "std/io"
+import { for, map } from "std/iter"
+import { parseInt64 } from "std/number"
+import { join, split } from "std/string"
+
+val flag = (value: Boolean): String => if value then "1" else "0"
+
+val show = (journeys: Journey[] | Error): Null =>
+  match journeys
+    is Error => print("E ${journeys["message"]}")
+    else =>
+      journeys.for(journey =>
+        print("J ${journey["departureTime"]} ${journey["arrivalTime"]}")
+
+        journey["legs"].for(leg =>
+          match leg
+            is Transfer =>
+              val end = if leg["endTime"] >= 2147483647 then "-" else "${leg["endTime"]}"
+
+              print(
+                "T ${leg["origin"]} ${leg["destination"]} ${leg["duration"]} ${leg["startTime"]} ${end}"
+              )
+            is TimetableLeg =>
+              val calls = leg["stopTimes"]
+                .map(s =>
+                  "${s["stop"]}/${s["arrivalTime"]}/${s["departureTime"]}/${flag(s["pickUp"])}${flag(s["dropOff"])}"
+                )
+                .join(",")
+
+              print(
+                "L ${leg["origin"]} ${leg["destination"]} ${leg["trip"]["tripId"]} ${calls}"
+              )
+        )
+      )
+
+val compare = (network: Network, day: Date): Null =>
+  val group = createGroupStationDepartAfterQuery(network, getResults)
+  val filtered = createGroupStationDepartAfterQuery(network, getResults, 3, [createMultipleCriteriaFilter()])
+
+  times.for(time =>
+    groupQueries.for(query =>
+      print(
+        "Q group ${query["origins"].join(",")} ${query["destinations"].join(",")} ${time}"
+      )
+      show(group.plan(query["origins"], query["destinations"], day, time))
+    )
+  )
+
+  filteredTimes.for(time =>
+    groupQueries.for(query =>
+      print(
+        "Q filtered ${query["origins"].join(",")} ${query["destinations"].join(",")} ${time}"
+      )
+      show(filtered.plan(query["origins"], query["destinations"], day, time))
+    )
+  )
+
+  val range = createRangeQuery(network, getResults, 3, [createMultipleCriteriaFilter()])
+  val parallel = createParallelRangeQuery(network, 4, [createMultipleCriteriaFilter()])
+
+  rangeQueries.for(search =>
+    val origin = search["origin"]
+    val destination = search["destination"]
+    val from = search["from"]
+    val until = search["until"]
+
+    print("Q range ${origin} ${destination} ${from} ${until}")
+    show(range.plan(origin, destination, day, from, until))
+    print("Q parallel ${origin} ${destination} ${from} ${until}")
+
+    match parallel
+      is Error => print("E ${parallel["message"]}")
+      else => show(parallel.plan(origin, destination, day, from, until))
+  )
+
+val run = (feedPath: String, parts: Int64[]): Null =>
+  val feed = loadGTFS(feedPath)
+  val day = date(parts[0], parts[1], parts[2])
+
+  if feed is Error then return printErr(feed["message"])
+  if day is Error then return printErr(day["message"])
+
+  val network = createNetwork(feed)
+
+  if network is Error then return printErr(network["message"])
+
+  compare(network, day)
+
+val arguments = args()
+
+run(arguments[0], arguments[1].split("-").map(part => parseInt64(part)))

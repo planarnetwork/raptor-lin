@@ -1,0 +1,71 @@
+// Times loading a feed, building its network and planning the queries of the original's
+// test/performance.ts, three times over.
+//
+//   LIN_LINKER=system lin run test/performance.lin [gtfs.zip] [yyyy-mm-dd]
+
+import { loadGTFS } from "../lin_modules/gtfs-lin/src/gtfs-loader"
+import { createNetwork } from "../src/network/network"
+import { getResults } from "../src/results/journey-factory"
+import { createGroupStationDepartAfterQuery, plan } from "../src/query/group-station-depart-after-query"
+import { groupQueries } from "./compare/queries"
+import { length } from "std/array"
+import { Date, date, today } from "std/datetime"
+import { args, print, printErr } from "std/io"
+import { for, map, range } from "std/iter"
+import { parseInt64 } from "std/number"
+import { join, split } from "std/string"
+import { elapsed, startTimer } from "std/time"
+
+val run = (feedPath: String, day: Date): Null =>
+  val loading = startTimer()
+  val feed = loadGTFS(feedPath)
+
+  if feed is Error then return printErr(feed["message"])
+
+  print("initial load: ${elapsed(loading)}ms")
+
+  val preprocessing = startTimer()
+  val network = createNetwork(feed)
+
+  if network is Error then return printErr(network["message"])
+
+  val query = createGroupStationDepartAfterQuery(network, getResults)
+
+  print("pre-processing: ${elapsed(preprocessing)}ms")
+
+  val planning = startTimer()
+  var numResults = 0
+
+  range(0, 3).for(_ =>
+    groupQueries.for(search =>
+      val key = "${search["origins"].join(",")}:${search["destinations"].join(",")}"
+      val started = startTimer()
+      val results = query.plan(search["origins"], search["destinations"], day, 36000)
+
+      print("${key}: ${elapsed(started)}ms")
+
+      match results
+        is Error => printErr(results["message"])
+        else =>
+          if length(results) == 0 then print("No results between ${key}")
+
+          numResults = numResults + length(results)
+    )
+  )
+
+  print("planning: ${elapsed(planning)}ms")
+  print("Num journeys: ${numResults}")
+
+val dayOf = (text: String): Date =>
+  val parts = text.split("-").map(part => parseInt64(part))
+  val parsed = date(parts[0], parts[1], parts[2])
+
+  return match parsed
+    is Error => today()
+    else => parsed
+
+val arguments = args()
+val feedPath = if length(arguments) > 0 then arguments[0] else "gtfs.zip"
+val day = if length(arguments) > 1 then dayOf(arguments[1]) else today()
+
+run(feedPath, day)
