@@ -26,7 +26,7 @@ import { createGroupStationDepartAfterQuery, plan } from "./group-station-depart
 import { length, push, sort } from "std/array"
 import { Date } from "std/datetime"
 import { ThreadPool, await, frozen, poolAsync, threadPool } from "std/async"
-import { drop, findMap, for, map, range, reduce, take, while } from "std/iter"
+import { drop, flatten, for, map, range, reduce, take, tryMap, while } from "std/iter"
 import { error, keys } from "std/object"
 
 val ONE_DAY: Int32 = 86400
@@ -133,18 +133,14 @@ export val plan = (query: ParallelRangeQuery, origin: StopID, destination: StopI
         )
       )
 
-    failure = scans.findMap(scan =>
-      val found = await(scan)
+    val found = scans.tryMap(scan => await(scan))
+    if found is Error then
+      failure = found
+      return false
 
-      if found is Error then
-        return found
-
-      found.for(journey => results.push(journey))
-      return null
-    )
-
+    found.flatten().for(journey => results.push(journey))
     i = i + query["threads"]
-    return failure == null && length(applyFilters(query, results)) < maxResults
+    return length(applyFilters(query, results)) < maxResults
   )
 
   return failure ?? applyFilters(query, results)
