@@ -23,11 +23,11 @@ import { getResults } from "../results/journey-factory"
 import { ResultsFactory } from "../results/results-factory"
 import { JourneyFilter } from "../results/filter/journey-filter"
 import { createGroupStationDepartAfterQuery, plan } from "./group-station-depart-after-query"
-import { length, push, slice, sort } from "std/array"
+import { length, push, sort } from "std/array"
 import { Date } from "std/datetime"
 import { ThreadPool, await, frozen, poolAsync, threadPool } from "std/async"
-import { for, map, range, reduce, while } from "std/iter"
-import { keys } from "std/object"
+import { drop, flatten, for, map, range, reduce, take, tryMap, while } from "std/iter"
+import { error, keys } from "std/object"
 
 val ONE_DAY: Int32 = 86400
 
@@ -36,10 +36,7 @@ export type ParallelRangeQuery = { "kind": "parallelRange", "network": Network, 
 // The network is frozen, so it must not be changed afterwards.
 export val createParallelRangeQuery = (network: Network, threads: Int32, filters: JourneyFilter[] = [], resultsFactory: ResultsFactory = getResults): ParallelRangeQuery | Error =>
   if threads < 1 then
-    return {
-      "type": "error",
-      "message": "A ParallelRangeQuery needs at least one thread"
-    }
+    return error("A ParallelRangeQuery needs at least one thread")
 
   return {
     "kind": "parallelRange",
@@ -124,31 +121,26 @@ export val plan = (query: ParallelRangeQuery, origin: StopID, destination: StopI
   var failure: Error | Null = null
 
   while(() =>
-    return if i >= length(departures) then
-      false
-    else
-      val last = i + query["threads"]
-      val batch = departures.slice(i, if last < length(departures) then last else length(departures))
-      val scans = batch.map(departure =>
+    if i >= length(departures) then
+      return false
+
+    val scans = departures
+      .drop(i)
+      .take(query["threads"])
+      .map(departure =>
         pool.poolAsync(() =>
           createGroupStationDepartAfterQuery(network, resultsFactory).plan([origin], [destination], date, departure)
         )
       )
 
-      scans.for(scan =>
-        val found = await(scan)
+    val found = scans.tryMap(scan => await(scan))
+    if found is Error then
+      failure = found
+      return false
 
-        match found
-          is Error => failure = found
-          else => found.for(journey => results.push(journey))
-      )
-
-      i = last
-      failure == null && length(applyFilters(query, results)) < maxResults
+    found.flatten().for(journey => results.push(journey))
+    i = i + query["threads"]
+    return length(applyFilters(query, results)) < maxResults
   )
 
-  val error = failure
-
-  if error != null then return error
-
-  return applyFilters(query, results)
+  return failure ?? applyFilters(query, results)

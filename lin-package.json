@@ -1,8 +1,8 @@
 {
   "name": "raptor-lin",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "files": ["src"],
   "dependencies": {
-    "gtfs-lin": { "repo": "planarnetwork/gtfs-lin", "version": "0.2.0", "sha256": "1a4b88f183f09fe3b2af55fc59450bf79c9405817fb9dbf0533349d6fd9ee80b" }
+    "gtfs-lin": { "repo": "planarnetwork/gtfs-lin", "version": "0.3.0", "sha256": "bafb2a55423bf8dcc2e6842f8d01a5de9223d3cc3665e5ff4c72de52932fef31" }
   }
 }

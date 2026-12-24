@@ -16,16 +16,14 @@ import { JourneyFilter } from "../results/filter/journey-filter"
 import { createGroupStationDepartAfterQuery, plan } from "./group-station-depart-after-query"
 import { Date } from "std/datetime"
 import { ThreadPool, frozen, poolAsync, threadPool } from "std/async"
+import { error } from "std/object"
 
 export type ParallelDepartAfterQuery = { "kind": "parallelDepartAfter", "network": Network, "resultsFactory": ResultsFactory, "maxSearchDays": Int32, "filters": JourneyFilter[], "pool": ThreadPool }
 
 // The network is frozen, so it must not be changed afterwards.
 export val createParallelDepartAfterQuery = (network: Network, resultsFactory: ResultsFactory, threads: Int32, maxSearchDays: Int32 = 3, filters: JourneyFilter[] = []): ParallelDepartAfterQuery | Error =>
   if threads < 1 then
-    return {
-      "type": "error",
-      "message": "A ParallelDepartAfterQuery needs at least one thread"
-    }
+    return error("A ParallelDepartAfterQuery needs at least one thread")
 
   return {
     "kind": "parallelDepartAfter",

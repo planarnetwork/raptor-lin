@@ -9,9 +9,9 @@ import { Journey } from "../results/journey"
 import { ResultsFactory } from "../results/results-factory"
 import { JourneyFilter } from "../results/filter/journey-filter"
 import { GroupStationDepartAfterQuery, createGroupStationDepartAfterQuery, planFrom } from "./group-station-depart-after-query"
-import { length, push } from "std/array"
+import { length, min, push } from "std/array"
 import { Date } from "std/datetime"
-import { for, reduce, while } from "std/iter"
+import { for, map, reduce, while } from "std/iter"
 
 val ONE_DAY: Int32 = 86400
 
@@ -33,35 +33,24 @@ export val plan = (query: RangeQuery, origin: StopID, destination: StopID, date:
   var failure: Error | Null = null
 
   while(() =>
-    return if next >= endTime then
-      false
-    else
-      val planned = planFrom(query["groupQuery"], [origin], [destination], day, next)
+    if next >= endTime then
+      return false
 
-      match planned
-        is Error =>
-          failure = planned
-          false
-        else =>
-          val found = planned[0]
+    val planned = planFrom(query["groupQuery"], [origin], [destination], day, next)
 
-          day = planned[1]
-          found.for(journey => results.push(journey))
+    if planned is Error then
+      failure = planned
+      return false
 
-          if length(found) == 0 then
-            false
-          else
-            next = found.reduce(found[0]["departureTime"], (earliest, journey) =>
-              if journey["departureTime"] < earliest then
-                journey["departureTime"]
-              else
-                earliest
-            ) + 1
-            true
+    val [found, searched] = planned
+    day = searched
+    found.for(journey => results.push(journey))
+
+    if length(found) == 0 then
+      return false
+
+    next = found.map(journey => journey["departureTime"]).min() + 1
+    return true
   )
 
-  val error = failure
-
-  if error != null then return error
-
-  return query["filters"].reduce(results, (journeys, apply) => apply(journeys))
+  return failure ?? query["filters"].reduce(results, (journeys, apply) => apply(journeys))

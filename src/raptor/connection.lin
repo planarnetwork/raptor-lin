@@ -9,8 +9,7 @@ import { StopID, StopTime, Trip } from "../../lin_modules/gtfs-lin/src/gtfs"
 import { isCall } from "../../lin_modules/gtfs-lin/src/normalise"
 import { Network } from "../network/network"
 import { RouteIdx, StopIdx } from "../network/timetable"
-import { length, slice } from "std/array"
-import { for } from "std/iter"
+import { findIndex, length, slice } from "std/array"
 
 // A leg taken on a vehicle: the route, the trip on it, and the positions boarded and alighted at.
 export type Connection = { "route": RouteIdx, "trip": Int32, "from": Int32, "to": Int32 }
@@ -42,16 +41,12 @@ export val tripOf = (network: Network, connection: Connection): Trip => network[
 // a call is a property of the stop time.
 val callAt = (trip: Trip, position: Int32): Int32 =>
   var calls = 0
-  var found = -1
 
-  trip["stopTimes"].for((stopTime, i) =>
-    if isCall(stopTime) then
-      if calls == position then found = i
+  return trip["stopTimes"].findIndex(stopTime =>
+    if isCall(stopTime) then calls = calls + 1
 
-      calls = calls + 1
+    return calls > position
   )
-
-  return found
 
 // The stop times the connection covers, from the call boarded at to the call alighted at,
 // including the passing points between them.

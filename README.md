@@ -23,13 +23,15 @@ Additional features not in the paper implementation:
 
 ## Installation
 
+Needs Lin 2.1.0 or later.
+
 It works with any well-formed GTFS data set. A package is a folder of Lin files under
 `lin_modules/`. Add the dependency to your `lin-package.json`:
 
 ```json
 {
   "dependencies": {
-    "raptor-lin": { "repo": "planarnetwork/raptor-lin", "version": "0.1.0", "sha256": "<of the release asset>" }
+    "raptor-lin": { "repo": "planarnetwork/raptor-lin", "version": "0.2.0", "sha256": "<of the release asset>" }
   }
 }
 ```

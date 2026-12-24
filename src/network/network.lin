@@ -14,7 +14,7 @@ import { createTripCalendar, getCalendarWindow } from "./trip-calendar"
 import { DROP_OFF, PICK_UP, RouteIdx, StopIdx, Timetable, Transfers } from "./timetable"
 import { arrayAllocateFilled, length, push, slice, sortBy } from "std/array"
 import { Date } from "std/datetime"
-import { filter, find, flatten, for, map, range } from "std/iter"
+import { filter, find, flatten, for, map, range, some } from "std/iter"
 import { join } from "std/string"
 
 val DEFAULT_INTERCHANGE_TIME: Int32 = 0
@@ -67,17 +67,9 @@ val routeSignature = (stops: StopIdx[], calls: StopTime[]): String =>
 // Trips are added in departure order and none of them overtakes the route it is added to, so the
 // trip added last is the latest at every call and comparing against it is enough.
 val overtakes = (latest: StopTime[], calls: StopTime[]): Boolean =>
-  var p = 0
-  var overtaken = false
-
-  calls.for(stopTime =>
-    if stopTime["arrivalTime"] < latest[p]["arrivalTime"] || stopTime["departureTime"] < latest[p]["departureTime"] then
-      overtaken = true
-
-    p = p + 1
+  calls.some((stopTime, p) =>
+    stopTime["arrivalTime"] < latest[p]["arrivalTime"] || stopTime["departureTime"] < latest[p]["departureTime"]
   )
-
-  return overtaken
 
 // Record the position of a stop within a route, replacing a later call of the same route
 val setPosition = (entries: StopRoute[], route: RouteIdx, position: Int32): Null =>

@@ -16,9 +16,9 @@ import { Arrivals, Origins } from "../raptor/scan-results"
 import { Journey } from "../results/journey"
 import { ResultsFactory } from "../results/results-factory"
 import { JourneyFilter } from "../results/filter/journey-filter"
-import { length, push } from "std/array"
+import { compact, length, max, push, unique } from "std/array"
 import { Date, addDays } from "std/datetime"
-import { filter, flatMap, for, map, range, reduce, some, while } from "std/iter"
+import { filter, flatMap, map, range, reduce, some, while } from "std/iter"
 
 export type GroupStationDepartAfterQuery = { "kind": "group", "network": Network, "resultsFactory": ResultsFactory, "maxSearchDays": Int32, "filters": JourneyFilter[], "raptor": RaptorAlgorithm }
 
@@ -36,39 +36,18 @@ export val createGroupStationDepartAfterQuery = (network: Network, resultsFactor
 // at that stop minus 1 day. This prevents invalid departures where the arrival time at a stop is
 // greater than 24 hours, e.g. arriving at 28:30 but departing at 04:00 the next day.
 val getFoundStations = (kConnections: ConnectionIndex, bestArrivals: Arrivals): Origins =>
-  val origins: Origins = []
-
-  range(0, length(bestArrivals)).for(stop =>
-    if bestArrivals[stop] != NOT_REACHED && kConnections.some(round => round[stop] != null) then
-      val time = bestArrivals[stop] - 86400
-      origins.push([stop, if time < 1 then 1 else time])
-  )
-
-  return origins
+  range(0, length(bestArrivals))
+    .filter(
+      stop => bestArrivals[stop] != NOT_REACHED && kConnections.some(round => round[stop] != null)
+    )
+    .map(stop => [stop, max([1, bestArrivals[stop] - 86400])])
 
 val toStopIndexes = (query: GroupStationDepartAfterQuery, stops: StopID[]): StopIdx[] =>
-  val indexes: StopIdx[] = []
-
-  stops.for(stop =>
-    val index = query["network"]["stopIndex"][stop]
-
-    if index != null then indexes.push(index)
-  )
-
-  return indexes
+  stops.map(stop => query["network"]["stopIndex"][stop]).compact()
 
 // Each origin once, at the departure time
 val originsOf = (stops: StopIdx[], time: Time): Origins =>
-  val seen: { Int32: Boolean } = {}
-  val origins: Origins = []
-
-  stops.for(stop =>
-    if seen[stop] == null then
-      seen[stop] = true
-      origins.push([stop, time])
-  )
-
-  return origins
+  stops.unique().map(stop => [stop, time])
 
 // Add journey B to the end of journey A and correct the arrival / departure times
 val mergeJourneys = (journeyA: Journey, journeyB: Journey): Journey =>
@@ -123,21 +102,21 @@ export val planFrom = (query: GroupStationDepartAfterQuery, origins: StopID[], d
   // if no results are found then increment the day and keep searching until results have been
   // found or the maximum number of days has been reached
   while(() =>
-    return if searched >= query["maxSearchDays"] || length(results) > 0 then
-      false
-    else
-      val found = scan(query["raptor"], originTimes, getDateNumber(day))
+    if searched >= query["maxSearchDays"] || length(results) > 0 then
+      return false
 
-      results = getJourneysFromConnections(query, found[0], connectionIndexes, destinationIndexes)
+    val [kConnections, bestArrivals] = scan(query["raptor"], originTimes, getDateNumber(day))
 
-      if length(results) == 0 then
-        // reset the origin departure times, and increment the day by one
-        originTimes = getFoundStations(found[0], found[1])
-        day = addDays(day, 1)
-        connectionIndexes.push(found[0])
+    results = getJourneysFromConnections(query, kConnections, connectionIndexes, destinationIndexes)
 
-      searched = searched + 1
-      true
+    if length(results) == 0 then
+      // reset the origin departure times, and increment the day by one
+      originTimes = getFoundStations(kConnections, bestArrivals)
+      day = addDays(day, 1)
+      connectionIndexes.push(kConnections)
+
+    searched = searched + 1
+    return true
   )
 
   return [query["filters"].reduce(results, (journeys, apply) => apply(journeys)), day]

@@ -88,16 +88,16 @@ export val scan = (raptor: RaptorAlgorithm, origins: Origins, date: DateNumber):
   var markedStops: StopIdx[] = origins.map(origin => origin[0])
 
   while(() =>
-    return if length(markedStops) == 0 then
-      false
-    else
-      results.addRound()
+    if length(markedStops) == 0 then
+      return false
 
-      scanRoutes(raptor, results, tripScanner, markedStops)
-      scanTransfers(raptor, results, markedStops)
+    results.addRound()
 
-      markedStops = results.getMarkedStops()
-      true
+    scanRoutes(raptor, results, tripScanner, markedStops)
+    scanTransfers(raptor, results, markedStops)
+
+    markedStops = results.getMarkedStops()
+    return true
   )
 
   return results.finalize()
