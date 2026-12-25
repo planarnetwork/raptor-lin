@@ -98,6 +98,23 @@ val query = createRangeQuery(network, getResults)
 val journeys = query.plan("NRW", "LST", today(), 9 * 60 * 60, 11 * 60 * 60)
 ```
 
+### Searching a whole day
+
+`scanDay` searches every departure of a date from one stop, latest first, keeping the labels of one
+search for the next (range Raptor). A journey is only reached if it beats every journey that sets
+off later: one that leaves no earlier, arrives no later and takes no more legs hides it, and of
+equal journeys only one is found. After each search the callback is given the labels, where
+`reached` names the stops that search got to sooner.
+
+```lin
+val raptor = createRangeRaptorAlgorithm(network["timetable"])
+
+raptor.scanDay(origin, date, labels => print("${labels["reached"].length()} rounds"))
+```
+
+It is not the range query above, which searches from each departure time afresh and builds
+journeys.
+
 ### Parallel Range Query
 
 Runs the scans of a range query on a pool of threads instead of one after another, and stops once it

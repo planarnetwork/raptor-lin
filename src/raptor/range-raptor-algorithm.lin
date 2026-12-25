@@ -1,0 +1,208 @@
+// Range Raptor: every departure of a day from one stop, searched latest first with the labels of
+// one search kept for the next, so that a journey is only found if it beats every journey that
+// leaves later.
+//
+// A label is beaten by one that sets off no earlier, arrives no later and takes no more legs, which
+// is what keeping them says: the label of a stop in a round is the soonest it has been reached in
+// that many legs or fewer by any search so far, and only a sooner arrival replaces it. Of journeys
+// that are equal, the one found first is kept.
+//
+// `scan` of raptor-algorithm answers one departure time. Searching from each in turn finds every
+// journey this does and also those that a later departure beats.
+
+import { Connection, ConnectionIndex, TransferIdx } from "./connection"
+import { RouteQueue, build, createRouteQueue, routeAt, startPositionOf } from "./queue"
+import { RouteCursor, arrival, canDropOff, canPickUp, createRouteCursor, globalTrip, moveTo, stopAt } from "./route-cursor"
+import { SearchTime, searchTimes } from "./search-times"
+import { NO_TRIP, TripScanner, createTripScanner, earliestTrip, startRoute } from "./trip-scanner"
+import { DateNumber, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { NOT_REACHED, StopIdx, Timetable } from "../network/timetable"
+import { arrayAllocateFilled, length, push, slice } from "std/array"
+import { for, range, while } from "std/iter"
+
+export type RangeRaptorAlgorithm = {
+  "timetable": Timetable,
+  // Reused by every search
+  "routes": RouteCursor,
+  "queue": RouteQueue
+}
+
+// The labels of the searches from one stop, each indexed by round and then by stop
+export type RangeLabels = {
+  // When the stop can be left again, NOT_REACHED where it has not been reached
+  "arrivals": Int32[][],
+  // The last leg of the journey to the stop, as scan records it
+  "kConnections": ConnectionIndex,
+  // The round that leg was taken in, which may be an earlier one than the label's. The leg was
+  // boarded from the label of the round before that.
+  "rounds": Int32[][],
+  // The stops the latest search improved, indexed by round
+  "reached": StopIdx[][]
+}
+
+// What a search keeps by stop while it runs
+type Search = {
+  "labels": RangeLabels,
+  // When each stop the last round improved can be left, NOT_REACHED for every other
+  "boarding": Int32[],
+  // The stops this round has improved so far
+  "isImproved": Boolean[],
+  "improved": StopIdx[]
+}
+
+export val createRangeRaptorAlgorithm = (timetable: Timetable): RangeRaptorAlgorithm =>
+  {
+    "timetable": timetable,
+    "routes": createRouteCursor(timetable["routes"]),
+    "queue": createRouteQueue(length(timetable["routes"]["stopOffsets"]) - 1)
+  }
+
+val noConnections = (numStops: Int32): (Connection | TransferIdx | Null)[] =>
+  val connections: (Connection | TransferIdx | Null)[] = arrayAllocateFilled(numStops, null)
+  return connections
+
+val createSearch = (numStops: Int32): Search =>
+  {
+    "labels": {
+      "arrivals": [arrayAllocateFilled(numStops, NOT_REACHED)],
+      "kConnections": [noConnections(numStops)],
+      "rounds": [arrayAllocateFilled(numStops, 0)],
+      "reached": []
+    },
+    "boarding": arrayAllocateFilled(numStops, NOT_REACHED),
+    "isImproved": arrayAllocateFilled(numStops, false),
+    "improved": []
+  }
+
+// Add the labels of a round no search has got to before, which are those of the round before it
+val openRound = (labels: RangeLabels, k: Int32): Null =>
+  if length(labels["arrivals"]) > k then
+    return
+
+  labels["arrivals"].push(labels["arrivals"][k - 1].slice(0))
+  labels["kConnections"].push(labels["kConnections"][k - 1].slice(0))
+  labels["rounds"].push(labels["rounds"][k - 1].slice(0))
+
+// Label the stop for this round, and for every later one that reaches it no sooner
+val improve = (search: Search, k: Int32, stop: StopIdx, time: Time, connection: Connection | TransferIdx): Null =>
+  val labels = search["labels"]
+  val arrivals = labels["arrivals"]
+
+  if !search["isImproved"][stop] then
+    search["isImproved"][stop] = true
+    search["improved"].push(stop)
+
+  var j = k
+
+  while(() =>
+    if j >= length(arrivals) || j > k && arrivals[j][stop] <= time then
+      return false
+
+    arrivals[j][stop] = time
+    labels["kConnections"][j][stop] = connection
+    labels["rounds"][j][stop] = k
+    j = j + 1
+    return true
+  )
+
+val scanRoutes = (raptor: RangeRaptorAlgorithm, search: Search, trips: TripScanner, k: Int32, markedStops: StopIdx[]): Null =>
+  val interchange = raptor["timetable"]["interchange"]
+  val queue = raptor["queue"]
+  val routes = raptor["routes"]
+  val boarding = search["boarding"]
+  val arrivals = search["labels"]["arrivals"][k]
+
+  queue.build(raptor["timetable"]["routesByStop"], markedStops)
+
+  range(0, queue["length"]).for(q =>
+    val route = queue.routeAt(q)
+
+    routes.moveTo(route)
+    trips.startRoute(routes)
+
+    var boardingPoint = -1
+    var trip = NO_TRIP
+
+    range(queue.startPositionOf(route), routes["numStops"]).for(position =>
+      val stop = routes.stopAt(position)
+      val previous = boarding[stop]
+      val reached = if trip == NO_TRIP then
+        NOT_REACHED
+      else
+        routes.arrival(trip, position) + interchange[stop]
+
+      if routes.canDropOff(position) && reached < arrivals[stop] then
+        improve(search, k, stop, reached, {
+          "route": route,
+          "trip": routes.globalTrip(trip),
+          "from": boardingPoint,
+          "to": position
+        })
+      else if routes.canPickUp(position) && previous != NOT_REACHED && previous < reached then
+        val newTrip = trips.earliestTrip(routes, position, previous)
+
+        if newTrip != NO_TRIP then
+          trip = newTrip
+          boardingPoint = position
+    )
+  )
+
+val scanTransfers = (raptor: RangeRaptorAlgorithm, search: Search, k: Int32, markedStops: StopIdx[]): Null =>
+  val interchange = raptor["timetable"]["interchange"]
+  val transfers = raptor["timetable"]["transfers"]
+  val offsets = transfers["offsets"]
+  val arrivals = search["labels"]["arrivals"][k]
+
+  markedStops.for(stop =>
+    val previous = search["boarding"][stop]
+
+    range(offsets[stop], offsets[stop + 1]).for(i =>
+      val to = transfers["destination"][i]
+      val reached = previous + transfers["duration"][i] + interchange[to]
+
+      if transfers["from"][i] <= reached && transfers["until"][i] >= reached && reached < arrivals[to] then
+        improve(search, k, to, reached, transfers["index"][i])
+    )
+  )
+
+val searchFrom = (raptor: RangeRaptorAlgorithm, search: Search, trips: TripScanner, origin: StopIdx, at: SearchTime): Null =>
+  val labels = search["labels"]
+
+  labels["arrivals"].for(arrivals => arrivals[origin] = at["time"])
+
+  var markedStops: StopIdx[] = [origin]
+  var k = 1
+  val none: StopIdx[] = []
+  labels["reached"] = [none]
+
+  while(() =>
+    if length(markedStops) == 0 then
+      return false
+
+    openRound(labels, k)
+
+    // read before the round improves anything, since it may improve a stop it boards at
+    markedStops.for(stop => search["boarding"][stop] = labels["arrivals"][k - 1][stop])
+    search["improved"] = []
+
+    if at["rides"] then scanRoutes(raptor, search, trips, k, markedStops)
+    scanTransfers(raptor, search, k, markedStops)
+
+    markedStops.for(stop => search["boarding"][stop] = NOT_REACHED)
+    markedStops = search["improved"]
+    markedStops.for(stop => search["isImproved"][stop] = false)
+    labels["reached"].push(markedStops)
+    k = k + 1
+    return true
+  )
+
+// Search every departure of the date from the origin, latest first. After each search `found` is
+// given the labels, whose `reached` names what that search improved.
+export val scanDay = (raptor: RangeRaptorAlgorithm, origin: StopIdx, date: DateNumber, found: (RangeLabels) => Null): Null =>
+  val trips = createTripScanner(raptor["timetable"]["routes"], date)
+  val search = createSearch(length(raptor["timetable"]["interchange"]))
+
+  searchTimes(raptor["timetable"], raptor["routes"], origin, date).for(at =>
+    searchFrom(raptor, search, trips, origin, at)
+    found(search["labels"])
+  )
