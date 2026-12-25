@@ -31,7 +31,7 @@ It works with any well-formed GTFS data set. A package is a folder of Lin files 
 ```json
 {
   "dependencies": {
-    "raptor-lin": { "repo": "planarnetwork/raptor-lin", "version": "0.2.0", "sha256": "<of the release asset>" }
+    "raptor-lin": { "repo": "planarnetwork/raptor-lin", "version": "0.3.0", "sha256": "<of the release asset>" }
   }
 }
 ```
