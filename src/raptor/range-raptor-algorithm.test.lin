@@ -1,0 +1,183 @@
+import { createRangeRaptorAlgorithm, scanDay, RangeLabels } from "./range-raptor-algorithm"
+import { originIndexOf } from "./connection"
+import { Network } from "../network/network"
+import { day, feed, network, st, t } from "../../test/unit/util"
+import { Transfer, TransfersByOrigin, Trip } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { getDateNumber } from "../../lin_modules/gtfs-lin/src/date-util"
+import { push, length, sort } from "std/array"
+import { for, range, while } from "std/iter"
+import { keys } from "std/object"
+import { expect, run, suite, test, toBe } from "std/test"
+
+// Every distinct journey found from the origin to the destination, as the stations it boards at
+// followed by the destination
+val journeys = (input: Network, origin: String, destination: String): String[] =>
+  val raptor = createRangeRaptorAlgorithm(input["timetable"])
+  val to = input["stopIndex"][destination] ?? 0
+  val found: { String: Boolean } = {}
+
+  val record = (labels: RangeLabels): Null =>
+    range(1, length(labels["reached"])).for(k =>
+      labels["reached"][k].for(stop =>
+        if stop == to then
+          var path = destination
+          var at = stop
+          var round = labels["rounds"][k][stop]
+
+          while(() =>
+            if round <= 0 then
+              return false
+
+            val connection = labels["kConnections"][round][at]
+            match connection
+              is Null => return false
+              is Int32 => at = input["stopIndex"][input["transfers"][connection]["origin"]] ?? 0
+              else => at = originIndexOf(input, connection)
+
+            path = "${input["stopIds"][at]} ${path}"
+            round = if round == 1 then 0 else labels["rounds"][round - 1][at]
+            return true
+          )
+
+          found[path] = true
+      )
+    )
+
+  raptor.scanDay(input["stopIndex"][origin] ?? 0, getDateNumber(day(2018, 10, 16)), record)
+
+  return found.keys().sort((a, b) => if a < b then -1 else 1)
+
+val footpath = (origin: String, destination: String, duration: Int32, startTime: Int32 = 0, endTime: Int32 = 200000): Transfer =>
+  {
+    "origin": origin,
+    "destination": destination,
+    "duration": duration,
+    "startTime": startTime,
+    "endTime": endTime
+  }
+
+val direct = (from: String, departs: Int32, to: String, arrives: Int32): Trip =>
+  t([
+    st(from, null, departs),
+    st(to, arrives, null)
+  ])
+
+val between = (trips: Trip[], origin: String, destination: String, transfers: TransfersByOrigin = {}): String[] =>
+  journeys(network(feed(trips, transfers)), origin, destination)
+
+run(suite("RangeRaptorAlgorithm", [
+  test("drops a journey that a later departure beats", () =>
+    val trips = [
+      direct("A", 1000, "B", 1100),
+      direct("B", 1200, "C", 1300),
+      t([
+        st("A", null, 1050),
+        st("D", 1150, null)
+      ]),
+      direct("D", 1160, "C", 1300)
+    ]
+
+    return [expect(between(trips, "A", "C")).toBe(["A D C"])]
+  ),
+
+  test("keeps an earlier departure that takes fewer legs", () =>
+    val trips = [
+      direct("A", 1000, "C", 1300),
+      direct("A", 1050, "B", 1100),
+      direct("B", 1200, "C", 1300)
+    ]
+
+    return [expect(between(trips, "A", "C")).toBe(["A B C", "A C"])]
+  ),
+
+  test("keeps one of two journeys that are equal", () =>
+    val trips = [
+      direct("A", 1000, "B", 1100),
+      direct("B", 1200, "D", 1300),
+      direct("A", 1000, "C", 1100),
+      direct("C", 1200, "D", 1300)
+    ]
+
+    return [expect(length(between(trips, "A", "D"))).toBe(1)]
+  ),
+
+  test("finds the trip that overtakes, and the slower one it left behind if it sets off later", () =>
+    val trips = [
+      t([
+        st("A", null, 1000),
+        st("B", 1100, 1100),
+        st("C", 2000, null)
+      ]),
+      t([
+        st("A", null, 1010),
+        st("X", 1020, 1020),
+        st("C", 1500, null)
+      ])
+    ]
+    val overtaken = [
+      direct("A", 1000, "C", 2000),
+      direct("A", 1010, "C", 1500)
+    ]
+
+    return [
+      expect(between(trips, "A", "C")).toBe(["A C"]),
+      expect(between(overtaken, "A", "C")).toBe(["A C"])
+    ]
+  ),
+
+  test("finds the first and the last departure of the day", () =>
+    val trips = [
+      direct("A", 1, "B", 100),
+      t([
+        st("A", null, 86399),
+        st("C", 86500, null)
+      ])
+    ]
+
+    return [
+      expect(between(trips, "A", "B")).toBe(["A B"]),
+      expect(between(trips, "A", "C")).toBe(["A C"])
+    ]
+  ),
+
+  test("finds a departure after midnight from the last search of the day", () =>
+    val trips = [direct("A", 90000, "B", 90100)]
+
+    return [expect(between(trips, "A", "B")).toBe(["A B"])]
+  ),
+
+  // the station has nothing of its own and its footpath is not open at the start of the day
+  test("plans from a station with no departures over a footpath that opens later", () =>
+    val trips = [direct("B", 30000, "C", 31000)]
+    val transfers: TransfersByOrigin = { "A": [footpath("A", "B", 600, 21600, 82800)] }
+
+    return [
+      expect(between(trips, "A", "C", transfers)).toBe(["A B C"]),
+      expect(between(trips, "A", "B", transfers)).toBe(["A B"])
+    ]
+  ),
+
+  test("finds nothing from a station with no departures or footpaths", () =>
+    val trips = [direct("B", 1000, "A", 1100)]
+
+    return [expect(between(trips, "A", "B")).toBe([])]
+  ),
+
+  // a train leaves each time the walk would win, so the walk is only best just after one has gone
+  test("finds a walk that is only quickest just after a train has left", () =>
+    val trips = [
+      direct("A", 1000, "B", 1100),
+      direct("A", 5000, "B", 5100)
+    ]
+    val transfers: TransfersByOrigin = { "A": [footpath("A", "X", 300)], "X": [footpath("X", "B", 300)] }
+
+    return [expect(between(trips, "A", "B", transfers)).toBe(["A B", "A X B"])]
+  ),
+
+  test("sets off in time to finish a footpath before it closes", () =>
+    val trips = [direct("B", 90000, "C", 90100)]
+    val transfers: TransfersByOrigin = { "A": [footpath("A", "B", 600, 0, 50000)] }
+
+    return [expect(between(trips, "A", "C", transfers)).toBe(["A B C"])]
+  )
+]))

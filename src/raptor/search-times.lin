@@ -1,0 +1,103 @@
+// The times of day a range search from a stop sets off at.
+//
+// Setting off later only ever loses journeys, so a search between two of these times finds nothing
+// that the search at the later of them does not. A time either is the latest to set off and still
+// be in time for something, or is one where only the footpaths need following: a journey wholly on
+// foot is worth taking when no train is soon, which is likeliest just after one has left.
+
+import { RouteCursor, canPickUp, departure, globalTrip, moveTo, stopAt } from "./route-cursor"
+import { DateNumber, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { StopIdx, Timetable } from "../network/timetable"
+import { NOT_COVERED, dayOffset } from "../network/trip-calendar"
+import { push, length, sort } from "std/array"
+import { for, map, range, while } from "std/iter"
+import { keys } from "std/object"
+
+val ONE_DAY: Int32 = 86400
+
+// `rides` is false where no trip can be caught that a later search did not catch
+export type SearchTime = { "time": Time, "rides": Boolean }
+
+// Every time of the day to search from, latest first
+export val searchTimes = (timetable: Timetable, cursor: RouteCursor, origin: StopIdx, date: DateNumber): SearchTime[] =>
+  val byStop = timetable["routesByStop"]
+  val transfers = timetable["transfers"]
+  val interchange = timetable["interchange"]
+  val calendar = timetable["routes"]["calendar"]
+  val day = dayOffset(calendar, date)
+  val times: { Int32: Boolean } = {}
+
+  val addRide = (time: Time): Null =>
+    if time >= 1 && time < ONE_DAY then times[time] = true
+
+  val addWalk = (time: Time): Null =>
+    if time >= 1 && time < ONE_DAY && times[time] == null then
+      times[time] = false
+
+  // the departures of the stop, each less the time it takes to get there
+  val addDepartures = (stop: StopIdx, access: Int32): Null =>
+    if day == NOT_COVERED then
+      return
+
+    range(byStop["offsets"][stop], byStop["offsets"][stop + 1]).for(i =>
+      cursor.moveTo(byStop["route"][i])
+
+      // the position recorded is the first the route picks up at
+      range(byStop["position"][i], cursor["numStops"]).for(position =>
+        if cursor.stopAt(position) == stop && cursor.canPickUp(position) then
+          range(0, cursor["numTrips"]).for(t =>
+            val trip = cursor.globalTrip(t)
+
+            if (calendar["runs"][day + (trip >> 3)] & 1 << (trip & 7)) != 0 then
+              addRide(cursor.departure(t, position) - access)
+          )
+      )
+    )
+
+  addDepartures(origin, 0)
+  addRide(ONE_DAY - 1)
+
+  // the quickest walk to each stop found so far
+  val walks: { Int32: Int32 } = {}
+  walks[origin] = 0
+  var frontier: StopIdx[] = [origin]
+
+  while(() =>
+    if frontier.length() == 0 then
+      return false
+
+    val further: StopIdx[] = []
+
+    frontier.for(stop =>
+      val access = walks[stop] ?? 0
+
+      range(transfers["offsets"][stop], transfers["offsets"][stop + 1]).for(i =>
+        val to = transfers["destination"][i]
+        val total = access + transfers["duration"][i] + interchange[to]
+        val known = walks[to]
+
+        // the latest and the soonest one can set off and take this footpath while it is open
+        addRide(transfers["until"][i] - total)
+        addWalk(transfers["from"][i] - total)
+
+        // a longer walk counts too: its footpaths may be open when the quickest one's are not
+        addDepartures(to, total)
+
+        if known == null || total < known then
+          walks[to] = total
+          further.push(to)
+      )
+    )
+
+    frontier = further
+    return true
+  )
+
+  if transfers["offsets"][origin + 1] > transfers["offsets"][origin] then
+    addWalk(1)
+    times.keys().for(time => addWalk(time + 1))
+
+  return times
+    .keys()
+    .sort((a, b) => b - a)
+    .map(time => { "time": time, "rides": times[time] ?? false })

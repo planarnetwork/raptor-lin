@@ -8,6 +8,7 @@ import { GroupStationDepartAfterQuery as GroupStationDepartAfterQuery0, createGr
 import { RangeQuery as RangeQuery0, createRangeQuery as createRangeQuery0, plan as planRange } from "./query/range-query"
 import { RouteQueue as RouteQueue0, createRouteQueue as createRouteQueue0 } from "./raptor/queue"
 import { RaptorAlgorithm as RaptorAlgorithm0, createRaptorAlgorithm as createRaptorAlgorithm0, scan as scan0 } from "./raptor/raptor-algorithm"
+import { RangeRaptorAlgorithm as RangeRaptorAlgorithm0, RangeLabels as RangeLabels0, createRangeRaptorAlgorithm as createRangeRaptorAlgorithm0, scanDay as scanDay0 } from "./raptor/range-raptor-algorithm"
 import { Origin as Origin0, Origins as Origins0, Arrivals as Arrivals0 } from "./raptor/scan-results"
 import { Connection as Connection0, ConnectionIndex as ConnectionIndex0, TransferIdx as TransferIdx0, originIndexOf as originIndexOf0, originOf as originOf0, stopTimesOf as stopTimesOf0, tripOf as tripOf0 } from "./raptor/connection"
 import { Network as Network0, createNetwork as createNetwork0 } from "./network/network"
@@ -71,6 +72,8 @@ export type GroupStationDepartAfterQuery = GroupStationDepartAfterQuery0
 export type RangeQuery = RangeQuery0
 export type RouteQueue = RouteQueue0
 export type RaptorAlgorithm = RaptorAlgorithm0
+export type RangeRaptorAlgorithm = RangeRaptorAlgorithm0
+export type RangeLabels = RangeLabels0
 export type Origin = Origin0
 export type Origins = Origins0
 export type Arrivals = Arrivals0
@@ -99,6 +102,8 @@ export val createRangeQuery = createRangeQuery0
 export val createRouteQueue = createRouteQueue0
 export val createRaptorAlgorithm = createRaptorAlgorithm0
 export val scan = scan0
+export val createRangeRaptorAlgorithm = createRangeRaptorAlgorithm0
+export val scanDay = scanDay0
 export val originIndexOf = originIndexOf0
 export val originOf = originOf0
 export val stopTimesOf = stopTimesOf0
