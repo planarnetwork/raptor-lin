@@ -56,7 +56,9 @@ val run = (feedPath: String, day: Date): Null =>
   print("planning: ${elapsed(planning)}ms")
   print("Num journeys: ${numResults}")
   // What was timed reads these, so it is still held when the time is taken.
-  print("${length(feed["trips"])} trips, ${length(network["trips"])} in the network, ${query["kind"]} query")
+  print(
+    "${length(feed["trips"])} trips, ${length(network["trips"])} in the network, ${query["kind"]} query"
+  )
 
 val dayOf = (text: String): Date =>
   val parts = text.split("-").map(part => parseInt64(part))
