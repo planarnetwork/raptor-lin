@@ -173,17 +173,20 @@ one and 120 days from today where it does not. Planning for a date outside that 
 ## Performance
 
 `test/performance.lin` against the same steps on `raptor-journey-planner` 5.2.0, on a GB rail feed:
-24 group queries at 10:00, three times over. Both return 504 journeys. Best of five runs of each.
+24 group queries at 10:00, three times over. Both return 504 journeys. Best of seven runs of each.
+Load is reading the feed, pre-processing builds the network and the query, and planning is the 72
+plans, each printing its own time. The feed and the network are still held when the last time is
+taken, so releasing them is not counted.
 
 |                  | raptor-lin | original (Node 26.15.1) |
 |------------------|-----------:|------------------------:|
-| Load the feed    |     982 ms |                 2606 ms |
-| Pre-processing   |     582 ms |                  888 ms |
-| Planning         |     603 ms |                  758 ms |
-| Peak memory      |     355 MB |                  602 MB |
+| Load the feed    |     975 ms |                 2460 ms |
+| Pre-processing   |     526 ms |                  825 ms |
+| Planning         |     479 ms |                  643 ms |
+| Peak memory      |     363 MB |                  622 MB |
 
-Lin 2.0.3, AMD Threadripper 9980X, Linux 7.0. The figures are provisional: the machine's load
-average was between 40 and 50 while they were taken.
+Lin after 2.1.0, AMD Threadripper 9980X, Linux 7.0. The figures are provisional: the machine's
+load average was between 26 and 41 while they were taken.
 
 ```sh
 LIN_LINKER=system lin run test/performance.lin gtfs.zip 2027-01-06
