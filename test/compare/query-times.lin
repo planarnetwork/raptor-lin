@@ -45,6 +45,8 @@ val run = (network: Network, day: Date, rounds: Int32): Null =>
   )
 
   print("queries: ${elapsed(started)}ms, ${found} journeys")
+  // What was timed reads these, so it is still held when the time is taken.
+  print("${length(network["trips"])} trips, ${length(filters)} filters")
 
 val arguments = args()
 val parts = arguments[1].split("-").map(part => parseInt64(part))
