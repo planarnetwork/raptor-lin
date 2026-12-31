@@ -635,14 +635,16 @@ run(suite("DepartAfterQuery", [
         st("E", 1100, null)
       ])
     ]
+    // the second leg is tomorrow's, so it leaves B a day after the first leg gets in rather than
+    // five minutes before
     val expected = j([
       [
         st("A", null, 1000),
         st("B", 1035, 1035)
       ],
       [
-        st("B", 1030, 1030),
-        st("E", 1100, null)
+        st("B", 1030 + 86400, 1030 + 86400),
+        st("E", 1100 + 86400, null)
       ]
     ])
     val result = first(planned(feed(trips), "A", "E", tuesday, 900, 2))
@@ -709,18 +711,19 @@ run(suite("DepartAfterQuery", [
         st("E", 1200, null)
       ])
     ]
+    // in both, everything after the first leg is the next day's and carries a day with it
     val change = j([
       [
         st("A", null, 1900),
         st("B", 1930, 1935)
       ],
       [
-        st("B", null, 1035),
-        st("D", 1100, null)
+        st("B", null, 1035 + 86400),
+        st("D", 1100 + 86400, null)
       ],
       [
-        st("D", null, 1100),
-        st("E", 1130, null)
+        st("D", null, 1100 + 86400),
+        st("E", 1130 + 86400, null)
       ]
     ])
     val noChange = j([
@@ -730,14 +733,11 @@ run(suite("DepartAfterQuery", [
         st("C", 2000, null)
       ],
       [
-        st("C", null, 1130),
-        st("E", 1200, null)
+        st("C", null, 1130 + 86400),
+        st("E", 1200 + 86400, null)
       ]
     ])
-    val expected = [
-      { ...noChange, "arrivalTime": noChange["arrivalTime"] + 86400 },
-      { ...change, "arrivalTime": change["arrivalTime"] + 86400 }
-    ]
+    val expected = [noChange, change]
 
     return [
       expect(planned(feed(trips), "A", "E", day(2019, 4, 23), 900, 2)).toBe(expected)

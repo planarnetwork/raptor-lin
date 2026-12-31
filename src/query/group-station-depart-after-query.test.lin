@@ -95,6 +95,77 @@ run(suite("GroupStationDepartAfterQuery", [
     ]
   ),
 
+  test("puts a journey found over two days onto one clock", () =>
+    val trips = [
+      t([
+        st("A", null, 1000),
+        st("B", 1030, null)
+      ]),
+      // the only way on to C leaves before the train from A gets in, so it is tomorrow's
+      t([
+        st("B", null, 500),
+        st("C", 600, null)
+      ])
+    ]
+    val query = createGroupStationDepartAfterQuery(network(feed(trips)), getResults, 2)
+
+    // the second day's legs are a day on from the first day's, rather than back at its midnight
+    return [
+      expect(setDefaultTrip(query.plan(["A"], ["C"], april, 900))).toBe([
+        j([
+          [
+            st("A", null, 1000),
+            st("B", 1030, null)
+          ],
+          [
+            st("B", null, 86900),
+            st("C", 87000, null)
+          ]
+        ])
+      ])
+    ]
+  ),
+
+  test("adds a day for each day searched, leaving the feed's stop times as they were", () =>
+    val trips = [
+      t([
+        st("A", null, 1000),
+        st("B", 1030, null)
+      ]),
+      t([
+        st("B", null, 500),
+        st("C", 600, null)
+      ]),
+      t([
+        st("C", null, 100),
+        st("D", 200, null)
+      ])
+    ]
+    val query = createGroupStationDepartAfterQuery(network(feed(trips)), getResults)
+    val expected = [
+      j([
+        [
+          st("A", null, 1000),
+          st("B", 1030, null)
+        ],
+        [
+          st("B", null, 500 + 86400),
+          st("C", 600 + 86400, null)
+        ],
+        [
+          st("C", null, 100 + 172800),
+          st("D", 200 + 172800, null)
+        ]
+      ])
+    ]
+
+    return [
+      expect(setDefaultTrip(query.plan(["A"], ["D"], april, 900))).toBe(expected),
+      expect(setDefaultTrip(query.plan(["A"], ["D"], april, 900))).toBe(expected),
+      expect(trips[2]["stopTimes"]).toBe([st("C", null, 100), st("D", 200, null)])
+    ]
+  ),
+
   test("keeps a journey of fewer legs that arrives later at another destination", () =>
     val input = feed([
       t([

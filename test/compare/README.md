@@ -3,8 +3,7 @@ Comparison with the original
 
 `reference.mjs` runs on `raptor-journey-planner` with Node, `port.lin` runs the same queries on this
 port. Both print every journey, leg, stop time and transfer in one text form, and the two files must
-be identical, except that the original counts the stop times of a leg found on a later day from the
-day the journey departed, so they are a day or two ahead of the port's.
+be identical.
 
 The original has to plan a group of stations as one place. 5.2.0 does not, so use a build of its
 repository that does.
@@ -19,8 +18,7 @@ The queries are those of the original's `test/performance.ts` at 05:00, 10:00, 1
 again at 10:00 with the multiple criteria filter, and six range queries, each run sequentially and
 in parallel. `queries.mjs` and `queries.lin` hold the same lists.
 
-On the GB rail feed for 2027-01-12 all 132 queries give the same journeys, line for line apart
-from those later days.
+On the GB rail feed for 2027-01-12 all 132 queries give the same journeys, line for line.
 
 Before a release
 ----------------
