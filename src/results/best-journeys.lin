@@ -1,0 +1,64 @@
+// The journeys of one depart after query that no other beats on arrival and number of legs, the
+// fewest legs first. A walk is a leg, as it is a round of the scan.
+//
+// Of journeys arriving together on as many trains only one is kept: the one departing latest, then
+// the one walking least.
+
+import { Time } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { Journey, TimetableLeg } from "./journey"
+import { length, push, sort } from "std/array"
+import { filter, map, reduce } from "std/iter"
+
+// What a journey is ranked on, read off its legs
+type Ranked = { "journey": Journey, "arrival": Time, "trains": Int32, "legs": Int32 }
+
+// It arrives when its last train does, plus the walks after it. A journey made only of walks has no
+// times of its own, so it sets off when the query does.
+val rank = (journey: Journey, departAfter: Time): Ranked =>
+  val arrival = journey["legs"].reduce(departAfter, (time, leg) =>
+    match leg
+      is TimetableLeg => leg["stopTimes"][length(leg["stopTimes"]) - 1]["arrivalTime"]
+      else => time + leg["duration"]
+  )
+
+  return {
+    "journey": journey,
+    "arrival": arrival,
+    "trains": length(journey["legs"].filter(leg => leg is TimetableLeg)),
+    "legs": length(journey["legs"])
+  }
+
+val byArrival = (a: Ranked, b: Ranked): Int32 =>
+  if a["arrival"] != b["arrival"] then
+    a["arrival"] - b["arrival"]
+  else if a["trains"] != b["trains"] then
+    a["trains"] - b["trains"]
+  else if a["journey"]["departureTime"] != b["journey"]["departureTime"] then
+    b["journey"]["departureTime"] - a["journey"]["departureTime"]
+  else
+    a["legs"] - b["legs"]
+
+val byLegs = (a: Ranked, b: Ranked): Int32 =>
+  if a["legs"] != b["legs"] then
+    a["legs"] - b["legs"]
+  else
+    a["arrival"] - b["arrival"]
+
+export val bestJourneys = (journeys: Journey[], departAfter: Time): Journey[] =>
+  val sorted = journeys.map(journey => rank(journey, departAfter)).sort(byArrival)
+  val ranked = sorted
+    .filter(
+      (a, i) => i == 0 || a["arrival"] != sorted[i - 1]["arrival"] || a["trains"] != sorted[i - 1]["trains"]
+    )
+    .sort(byLegs)
+  val none: Ranked[] = []
+
+  // in order of legs, so a journey is only worth keeping if it arrives before all those kept
+  return ranked
+    .reduce(none, (best, next) =>
+      if length(best) == 0 || next["arrival"] < best[length(best) - 1]["arrival"] then
+        best.push(next)
+
+      return best
+    )
+    .map(kept => kept["journey"])

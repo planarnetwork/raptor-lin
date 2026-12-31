@@ -21,19 +21,23 @@ export type Origins = Origin[]
 // Best arrival time at each stop, NOT_REACHED where it was never reached
 export type Arrivals = Int32[]
 
-export type ScanResults = { "numStops": Int32, "k": Int32, "markedStops": StopIdx[], "bestArrivals": Int32[], "previous": Int32[], "current": Int32[], "kConnections": ConnectionIndex, "connections": (Connection | TransferIdx | Null)[] }
+export type ScanResults = { "numStops": Int32, "k": Int32, "markedStops": StopIdx[], "bestArrivals": Int32[], "previous": Int32[], "current": Int32[], "kConnections": ConnectionIndex, "connections": (Connection | TransferIdx | Null)[], "destinations": UInt8[], "interchange": Int32[], "bestAtDestination": Int32 }
 
 val noConnections = (numStops: Int32): (Connection | TransferIdx | Null)[] =>
   val connections: (Connection | TransferIdx | Null)[] = arrayAllocateFilled(numStops, null)
   return connections
 
-export val createScanResults = (numStops: Int32, origins: Origins): ScanResults =>
+// `bestAtDestination` is the best arrival at any destination, without the interchange time there.
+export val createScanResults = (numStops: Int32, origins: Origins, destinations: StopIdx[] = [], interchange: Int32[] = arrayAllocateFilled(numStops, 0)): ScanResults =>
   // round zero: the origins are reached at their departure time, nothing else is reached at all
   val initialArrivals = arrayAllocateFilled(numStops, NOT_REACHED)
 
   origins.for(origin => initialArrivals[origin[0]] = origin[1])
 
   val connections = noConnections(numStops)
+  val isDestination = arrayAllocateFilled(numStops, 0u8)
+
+  destinations.for(stop => isDestination[stop] = 1u8)
 
   return {
     "numStops": numStops,
@@ -43,8 +47,19 @@ export val createScanResults = (numStops: Int32, origins: Origins): ScanResults 
     "previous": initialArrivals,
     "current": initialArrivals,
     "kConnections": [connections],
-    "connections": connections
+    "connections": connections,
+    "destinations": isDestination,
+    "interchange": interchange,
+    "bestAtDestination": NOT_REACHED
   }
+
+// Whether an arrival is worth recording: sooner than the stop has been reached, and sooner than
+// any destination has been. Nothing carries on from a stop to arrive before it got there, so an
+// arrival no sooner than the best at a destination leads to no journey that beats it. As the best
+// only gets sooner from one round to the next, a journey found in an earlier round is kept, with
+// its fewer legs, however much sooner a later round arrives.
+export val isImprovement = (results: ScanResults, stop: StopIdx, arrival: Int32): Boolean =>
+  arrival < results["bestArrivals"][stop] && arrival - results["interchange"][stop] < results["bestAtDestination"]
 
 export val addRound = (results: ScanResults): Null =>
   val connections = noConnections(results["numStops"])
@@ -58,8 +73,6 @@ export val addRound = (results: ScanResults): Null =>
 
 export val previousArrival = (results: ScanResults, stop: StopIdx): Int32 => results["previous"][stop]
 
-export val bestArrival = (results: ScanResults, stop: StopIdx): Int32 => results["bestArrivals"][stop]
-
 val setArrival = (results: ScanResults, stop: StopIdx, time: Int32): Null =>
   val arrivals = results["current"]
 
@@ -69,6 +82,9 @@ val setArrival = (results: ScanResults, stop: StopIdx, time: Int32): Null =>
 
   arrivals[stop] = time
   results["bestArrivals"][stop] = time
+
+  if results["destinations"][stop] == 1u8 then
+    results["bestAtDestination"] = time - results["interchange"][stop]
 
 export val setTrip = (results: ScanResults, route: RouteIdx, trip: Int32, from: Int32, to: Int32, stop: StopIdx, time: Int32): Null =>
   setArrival(results, stop, time)

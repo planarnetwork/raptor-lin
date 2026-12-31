@@ -4,7 +4,7 @@ import { DateNumber } from "../../lin_modules/gtfs-lin/src/gtfs"
 import { ConnectionIndex } from "./connection"
 import { RouteQueue, build, createRouteQueue, routeAt, startPositionOf } from "./queue"
 import { RouteCursor, arrival, canDropOff, canPickUp, createRouteCursor, globalTrip, moveTo, stopAt } from "./route-cursor"
-import { Arrivals, Origins, ScanResults, addRound, bestArrival, createScanResults, finalize, getMarkedStops, previousArrival, setTransfer, setTrip } from "./scan-results"
+import { Arrivals, Origins, ScanResults, addRound, createScanResults, finalize, getMarkedStops, isImprovement, previousArrival, setTransfer, setTrip } from "./scan-results"
 import { NO_TRIP, TripScanner, createTripScanner, earliestTrip, startRoute } from "./trip-scanner"
 import { NOT_REACHED, StopIdx, Timetable } from "../network/timetable"
 import { length } from "std/array"
@@ -48,7 +48,7 @@ val scanRoutes = (raptor: RaptorAlgorithm, results: ScanResults, tripScanner: Tr
       else
         routes.arrival(trip, pi) + interchange[stop]
 
-      if routes.canDropOff(pi) && reached < results.bestArrival(stop) then
+      if routes.canDropOff(pi) && results.isImprovement(stop, reached) then
         results.setTrip(route, routes.globalTrip(trip), boardingPoint, pi, stop, reached)
       else if routes.canPickUp(pi) && previous != NOT_REACHED && previous < reached then
         val newTrip = tripScanner.earliestTrip(routes, pi, previous)
@@ -76,15 +76,21 @@ val scanTransfers = (raptor: RaptorAlgorithm, results: ScanResults, markedStops:
       val to = destination[i]
       val reached = previous + duration[i] + interchange[to]
 
-      if from[i] <= reached && until[i] >= reached && reached < results.bestArrival(to) then
+      if from[i] <= reached && until[i] >= reached && results.isImprovement(to, reached) then
         results.setTransfer(index[i], to, reached)
     )
   )
 
 // Perform a plan of the routes at a given time and return the resulting kConnections index
-export val scan = (raptor: RaptorAlgorithm, origins: Origins, date: DateNumber): [ConnectionIndex, Arrivals] =>
+//
+// With no destinations every stop is reached as soon as it can be, one to all. With destinations
+// the scan is only asked for the best journeys to any of them, so nothing that arrives no sooner
+// than the best arrival at one is followed: a stop that is not on the way to a best journey may
+// be missing from the result, as may a destination another one is reached no later than.
+export val scan = (raptor: RaptorAlgorithm, origins: Origins, date: DateNumber, destinations: StopIdx[] = []): [ConnectionIndex, Arrivals] =>
+  val interchange = raptor["timetable"]["interchange"]
   val tripScanner = createTripScanner(raptor["timetable"]["routes"], date)
-  val results = createScanResults(length(raptor["timetable"]["interchange"]), origins)
+  val results = createScanResults(length(interchange), origins, destinations, interchange)
   var markedStops: StopIdx[] = origins.map(origin => origin[0])
 
   while(() =>
