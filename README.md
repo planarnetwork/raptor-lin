@@ -89,10 +89,10 @@ val query = createGroupStationDepartAfterQuery(network, getResults)
 val journeys = query.plan(["NRW"], ["LST", "EUS"], today(), 9 * 60 * 60)
 ```
 
-The two lists are one place each. A journey is returned if no other, between any of the stations,
-arrives as soon in as few legs, and its legs say which stations it uses. A walk is a leg. So there
-is not a journey for every destination: to have the best journeys to each, plan once per
-destination and join the results.
+It finds the best journeys from any station of the first list to any station of the second. A journey
+is returned if no other, between any of the stations, arrives as soon in as few legs, and its legs
+say which stations it uses. A walk is a leg. So there is not a journey for every destination: to
+have the best journeys to each, plan once per destination and join the results.
 
 - A journey does not walk from one origin to start at another, or finish by walking from one
   destination to another. It may walk to or from a station in neither list.
@@ -211,22 +211,26 @@ one and 120 days from today where it does not. Planning for a date outside that 
 
 ## Performance
 
-`test/performance.lin` of raptor-lin 0.3.0 against the same steps on `raptor-journey-planner` 5.2.0, on a GB rail feed:
-24 group queries at 10:00, three times over. Best of seven runs of each. Load is reading the feed
-and pre-processing builds the network and the query. The feed and the network are still held when
-the last time is taken, so releasing them is not counted.
+`test/performance.lin` of raptor-lin 0.5.0 against the same steps on
+[raptor](https://github.com/planarnetwork/raptor) at commit 3f1867f: 24 group queries at 10:00, three
+times over. Both return 90 journeys. Load is reading the feed and pre-processing builds the network and
+the query. Planning is the 72 plans, each printing its own time. The feed and the network are still held
+when the last time is taken, so releasing them is not counted.
 
-|                  | raptor-lin | original (Node 26.15.1) |
-|------------------|-----------:|------------------------:|
-| Load the feed    |     975 ms |                 2460 ms |
-| Pre-processing   |     526 ms |                  825 ms |
-| Peak memory      |     363 MB |                  622 MB |
+|                  | raptor-lin | original (Node) |
+|------------------|-----------:|----------------:|
+| Load the feed    |     998 ms |         3270 ms |
+| Pre-processing   |     632 ms |         1010 ms |
+| Planning         |     228 ms |          440 ms |
+| Peak memory      |     496 MB |          799 MB |
 
-Lin after 2.1.0, AMD Threadripper 9980X, Linux 7.0. The figures are provisional: the machine's
-load average was between 26 and 41 while they were taken.
+GB rail feed built on 30 December 2026, planning 12 January 2027. Median of seven runs of each, taken in
+turn on 31 December 2026 on an AMD Ryzen Threadripper 9980X (64 cores) with Linux 7.0, Lin 2.3.1 and
+Node 26.15.1, at a load below 6. Planning varies from run to run, between 224 and 294 ms here and 336
+and 444 ms for the original.
 
 ```sh
-LIN_LINKER=system lin run test/performance.lin gtfs.zip 2027-01-06
+LIN_LINKER=system lin run test/performance.lin -- gtfs.zip 2027-01-12
 ```
 
 ## Differences from the original
