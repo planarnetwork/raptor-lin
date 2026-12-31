@@ -31,7 +31,7 @@ It works with any well-formed GTFS data set. A package is a folder of Lin files 
 ```json
 {
   "dependencies": {
-    "raptor-lin": { "repo": "planarnetwork/raptor-lin", "version": "0.4.0", "sha256": "<of the release asset>" }
+    "raptor-lin": { "repo": "planarnetwork/raptor-lin", "version": "0.5.0", "sha256": "<of the release asset>" }
   }
 }
 ```
@@ -116,7 +116,9 @@ val query = createRangeQuery(network, getResults)
 val journeys = query.plan("NRW", "LST", today(), 9 * 60 * 60, 11 * 60 * 60)
 ```
 
-A range query between two stations that a footpath joins does not finish.
+A journey walked all the way can set off at any time, so a range query does not list it, and between
+stations joined by footpaths it lists the trains that no walk beats on both arrival and number of
+legs. A depart after query returns the walk, leaving at the time asked.
 
 ### Searching a whole day
 
@@ -236,8 +238,6 @@ LIN_LINKER=system lin run test/performance.lin gtfs.zip 2027-01-06
 - There is no `SharedMemory`, `AsyncPlanner`, `worker/`, `PlannerClient`, `PlannerHost` or
   `Protocol`: threads share a frozen network, and there is no browser build. The loader reads no
   `Response` or `Blob`.
-- A query leaves the date it is given alone. The original moves it on when it searches later days.
-  A range query still carries the later day forward, as the original's does.
 - Journeys of more than three days are stitched together in day order.
 
 ## Contributing

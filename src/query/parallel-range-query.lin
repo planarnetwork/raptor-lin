@@ -18,15 +18,16 @@ import { getDateNumber } from "../../lin_modules/gtfs-lin/src/date-util"
 import { Network } from "../network/network"
 import { StopIdx } from "../network/timetable"
 import { NOT_COVERED, dayOffset } from "../network/trip-calendar"
-import { Journey } from "../results/journey"
+import { Journey, hasTimetableLeg } from "../results/journey"
 import { getResults } from "../results/journey-factory"
 import { ResultsFactory } from "../results/results-factory"
 import { JourneyFilter } from "../results/filter/journey-filter"
 import { createGroupStationDepartAfterQuery, plan } from "./group-station-depart-after-query"
+import { collectDepartures } from "./collect-departures"
 import { length, push, sort } from "std/array"
 import { Date } from "std/datetime"
 import { ThreadPool, await, frozen, poolAsync, threadPool } from "std/async"
-import { drop, flatten, for, map, range, reduce, take, tryMap, while } from "std/iter"
+import { drop, filter, flatten, for, map, range, reduce, take, tryMap, while } from "std/iter"
 import { error, keys } from "std/object"
 
 val ONE_DAY: Int32 = 86400
@@ -47,31 +48,6 @@ export val createParallelRangeQuery = (network: Network, threads: Int32, filters
     "pool": threadPool(threads)
   }
 
-// Add the times a journey could leave the origin to catch a trip departing the given stop, which
-// is the trip's departure less the time it takes to walk there.
-val collectDepartures = (network: Network, times: { Int32: Boolean }, stop: StopIdx, walk: Time, offset: Int32, from: Time, until: Time): Null =>
-  val routes = network["timetable"]["routes"]
-  val byStop = network["timetable"]["routesByStop"]
-  val stopOffsets = routes["stopOffsets"]
-  val tripOffsets = routes["tripOffsets"]
-  val runs = routes["calendar"]["runs"]
-
-  range(byStop["offsets"][stop], byStop["offsets"][stop + 1]).for(i =>
-    val route = byStop["route"][i]
-    val position = byStop["position"][i]
-    val stopsInRoute = stopOffsets[route + 1] - stopOffsets[route]
-    val base = routes["stopTimesBase"][route]
-
-    range(0, tripOffsets[route + 1] - tripOffsets[route]).for(t =>
-      val trip = tripOffsets[route] + t
-
-      if (runs[offset + (trip >> 3)] & 1u8 << (trip & 7)) != 0u8 then
-        val departure = routes["departures"][base + t * stopsInRoute + position] - walk
-
-        if departure >= from && departure < until then times[departure] = true
-    )
-  )
-
 // Every time a journey could leave the origin at, in order.
 //
 // A journey does not have to start on a vehicle at the origin, it can walk somewhere else and
@@ -83,19 +59,20 @@ val departureTimes = (network: Network, origin: StopID, date: Date, from: Time, 
 
   if stop == null then return none
 
-  val transfers = network["timetable"]["transfers"]
+  val timetable = network["timetable"]
+  val transfers = timetable["transfers"]
   val offset = dayOffset(network["timetable"]["routes"]["calendar"], getDateNumber(date))
 
   if offset == NOT_COVERED then return none
 
   val times: { Int32: Boolean } = {}
 
-  collectDepartures(network, times, stop, 0, offset, from, until)
+  collectDepartures(times, timetable, stop, 0, offset, from, until)
 
   range(transfers["offsets"][stop], transfers["offsets"][stop + 1]).for(i =>
     collectDepartures(
-      network,
       times,
+      timetable,
       transfers["destination"][i],
       transfers["duration"][i],
       offset,
@@ -138,7 +115,11 @@ export val plan = (query: ParallelRangeQuery, origin: StopID, destination: StopI
       failure = found
       return false
 
-    found.flatten().for(journey => results.push(journey))
+    // a walk all the way can set off at any time, so it is not one of the range's
+    found
+      .flatten()
+      .filter(hasTimetableLeg)
+      .for(journey => results.push(journey))
     i = i + query["threads"]
     return length(applyFilters(query, results)) < maxResults
   )

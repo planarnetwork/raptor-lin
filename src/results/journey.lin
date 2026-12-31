@@ -1,4 +1,5 @@
 import { StopID, StopTime, Time, Transfer, Trip } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { some } from "std/iter"
 
 // Part of a journey, from one place to another
 export type Leg = { "origin": StopID, "destination": StopID }
@@ -19,3 +20,6 @@ export type AnyLeg = Transfer | TimetableLeg
 // leaving at 23:50 and arriving twenty minutes into the next day arrives at 24:10. A duration is
 // therefore always a subtraction, whether or not the journey crosses midnight.
 export type Journey = { "legs": AnyLeg[], "departureTime": Time, "arrivalTime": Time }
+
+// Whether any of a journey is taken on a vehicle rather than walked
+export val hasTimetableLeg = (journey: Journey): Boolean => journey["legs"].some(leg => leg is TimetableLeg)
