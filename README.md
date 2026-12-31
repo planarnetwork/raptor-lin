@@ -14,7 +14,7 @@ filtered on multiple criteria after they are found.
 Additional features not in the paper implementation:
  - Calendars are checked to ensure services are running on the specified day
  - Multi-day journeys
- - The origin and destination may be a set of stops
+ - The origin and destination may be a set of stops, searched as one query for the best journeys between them
  - Interchange time at each station is applied
  - Pickup / set down marker of stop times are obeyed
  - Multi-criteria journey filtering
@@ -82,12 +82,30 @@ match feed
 
 ### Group Station Depart After Query
 
-Find results from multiple origin and destinations
+Find the best journeys from any of several origins to any of several destinations
 
 ```lin
 val query = createGroupStationDepartAfterQuery(network, getResults)
 val journeys = query.plan(["NRW"], ["LST", "EUS"], today(), 9 * 60 * 60)
 ```
+
+The two lists are one place each. A journey is returned if no other, between any of the stations,
+arrives as soon in as few legs, and its legs say which stations it uses. A walk is a leg. So there
+is not a journey for every destination: to have the best journeys to each, plan once per
+destination and join the results.
+
+- A journey does not walk from one origin to start at another, or finish by walking from one
+  destination to another. It may walk to or from a station in neither list.
+- A train that calls at several origins is boarded at the last of them, and a journey ends at the
+  first destination it reaches.
+- Of journeys arriving together on as many trains, the one departing later is kept where the scan
+  found both, then the one walking least. The order of the lists makes no difference.
+- A station in both lists is not a destination. With no origins or destinations left there are no
+  journeys.
+
+A journey that ends on foot is compared with the interchange time of the station it walks from
+added to it, so a train arriving later can be preferred to it: usually by a few minutes, by 20 or so where
+several footpaths follow each other.
 
 ### Range Query
 
@@ -189,7 +207,7 @@ one and 120 days from today where it does not. Planning for a date outside that 
 
 ## Performance
 
-`test/performance.lin` against the same steps on `raptor-journey-planner` 5.2.0, on a GB rail feed:
+`test/performance.lin` of raptor-lin 0.3.0 against the same steps on `raptor-journey-planner` 5.2.0, on a GB rail feed:
 24 group queries at 10:00, three times over. Both return 504 journeys. Best of seven runs of each.
 Load is reading the feed, pre-processing builds the network and the query, and planning is the 72
 plans, each printing its own time. The feed and the network are still held when the last time is
@@ -220,6 +238,8 @@ LIN_LINKER=system lin run test/performance.lin gtfs.zip 2027-01-06
   `Response` or `Blob`.
 - A query leaves the date it is given alone. The original moves it on when it searches later days.
   A range query still carries the later day forward, as the original's does.
+- The stop times of a leg found on a later day are the feed's own, counted from that day's
+  midnight. The original moves them onto the day the journey departed.
 - Journeys of more than three days are stitched together in day order.
 
 ## Contributing

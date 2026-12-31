@@ -2,7 +2,10 @@ import { createGroupStationDepartAfterQuery, plan } from "./group-station-depart
 import { getResults } from "../results/journey-factory"
 import { Journey } from "../results/journey"
 import { createMultipleCriteriaFilter } from "../results/filter/multiple-criteria-filter"
-import { day, feed, j, network, setDefaultTrip, st, t } from "../../test/unit/util"
+import { day, feed, j, network, setDefaultTrip, st, t, tf } from "../../test/unit/util"
+import { GTFSFeed } from "../../lin_modules/gtfs-lin/src/gtfs-loader"
+import { length } from "std/array"
+import { map } from "std/iter"
 import { StopID, Trip } from "../../lin_modules/gtfs-lin/src/gtfs"
 import { Date } from "std/datetime"
 import { expect, run, suite, test, toBe } from "std/test"
@@ -13,6 +16,15 @@ val planned = (trips: Trip[], origins: StopID[], destinations: StopID[], date: D
   return setDefaultTrip(query.plan(origins, destinations, date, 900))
 
 val april = day(2019, 4, 18)
+
+// Each journey as the stations of its legs
+val legsOf = (input: GTFSFeed, origins: StopID[], destinations: StopID[]): String[][] =>
+  val query = createGroupStationDepartAfterQuery(network(input), getResults, 1)
+  val journeys = query.plan(origins, destinations, april, 900)
+
+  return match journeys
+    is Error => [[journeys["message"]]]
+    else => journeys.map(journey => journey["legs"].map(leg => "${leg["origin"]}-${leg["destination"]}"))
 
 val oneTrip = () => [t([st("A", null, 1000), st("B", 1030, 1035), st("C", 1100, null)])]
 
@@ -43,7 +55,7 @@ run(suite("GroupStationDepartAfterQuery", [
     [expect(planned(oneTrip(), ["Z"], ["C"], april)).toBe(none)]
   ),
 
-  test("plans to multiple destinations", () =>
+  test("returns the best journey to any destination rather than one to each", () =>
     val trips = [
       t([
         st("A", null, 1000),
@@ -59,8 +71,7 @@ run(suite("GroupStationDepartAfterQuery", [
 
     return [
       expect(planned(trips, ["A"], ["C", "D"], april)).toBe([
-        j([[st("A", null, 1000), st("B", 1030, 1035), st("C", 1100, null)]]),
-        j([[st("A", null, 1200), st("B", 1230, 1235), st("D", 1300, null)]])
+        j([[st("A", null, 1000), st("B", 1030, 1035), st("C", 1100, null)]])
       ])
     ]
   ),
@@ -80,10 +91,98 @@ run(suite("GroupStationDepartAfterQuery", [
     ]
 
     return [
-      expect(planned(trips, ["A", "B"], ["C", "D"], april)).toBe([
-        j([[st("B", 1030, 1035), st("C", 1100, null)]]),
-        j([[st("A", null, 1200), st("_", 1230, 1235), st("D", 1300, null)]])
+      expect(planned(trips, ["A", "B"], ["C", "D"], april)).toBe([j([[st("B", 1030, 1035), st("C", 1100, null)]])])
+    ]
+  ),
+
+  test("keeps a journey of fewer legs that arrives later at another destination", () =>
+    val input = feed([
+      t([
+        st("A", null, 1000),
+        st("C", 1200, null)
+      ]),
+      t([
+        st("A", null, 1000),
+        st("B", 1010, null)
+      ]),
+      t([
+        st("B", null, 1020),
+        st("D", 1050, null)
       ])
+    ])
+
+    return [expect(legsOf(input, ["A"], ["C", "D"])).toBe([["A-C"], ["A-B", "B-D"]])]
+  ),
+
+  test("counts a walk as a leg when keeping journeys of fewer legs", () =>
+    val input = feed(
+      [
+        t([
+          st("A", null, 1000),
+          st("C", 1200, null)
+        ]),
+        t([
+          st("B", null, 1000),
+          st("C", 1100, null)
+        ])
+      ],
+      { "A": [tf("A", "B", 10)] }
+    )
+
+    return [expect(legsOf(input, ["A"], ["C"])).toBe([["A-C"], ["A-B", "B-C"]])]
+  ),
+
+  test("does not walk from one destination to another", () =>
+    val input = feed([t([st("A", null, 1000), st("B", 1010, null)])], { "B": [tf("B", "C", 1)] })
+
+    return [expect(legsOf(input, ["A"], ["C", "B"])).toBe([["A-B"]])]
+  ),
+
+  test("does not walk from one origin to another", () =>
+    val input = feed([t([st("B", null, 1000), st("C", 1100, null)])], { "A": [tf("A", "B", 10)] })
+
+    return [expect(legsOf(input, ["A", "B"], ["C"])).toBe([["B-C"]])]
+  ),
+
+  test("boards at the last origin a train calls at and alights at the first destination", () =>
+    val input = feed([
+      t([
+        st("A", null, 1000),
+        st("B", 1010, 1015),
+        st("C", 1030, 1035),
+        st("D", 1040, null)
+      ])
+    ])
+
+    return [expect(legsOf(input, ["A", "B"], ["D", "C"])).toBe([["B-C"]])]
+  ),
+
+  test("does not take a station that is also an origin as a destination", () =>
+    val input = feed([t([st("A", null, 1000), st("B", 1010, null)])])
+    val none: String[][] = []
+
+    return [
+      expect(legsOf(input, ["A"], ["A", "B"])).toBe([["A-B"]]),
+      expect(legsOf(input, ["A"], ["A"])).toBe(none),
+      expect(legsOf(input, [], ["B"])).toBe(none)
+    ]
+  ),
+
+  test("returns the same journey whatever order the stations are listed in", () =>
+    val input = feed([
+      t([
+        st("A", null, 1000),
+        st("C", 1100, null)
+      ]),
+      t([
+        st("B", null, 1000),
+        st("D", 1100, null)
+      ])
+    ])
+
+    return [
+      expect(legsOf(input, ["B", "A"], ["D", "C"])).toBe(legsOf(input, ["A", "B"], ["C", "D"])),
+      expect(length(legsOf(input, ["A", "B"], ["C", "D"]))).toBe(1)
     ]
   )
 ]))
