@@ -5,12 +5,12 @@ Comparison with the original
 port. Both print every journey, leg, stop time and transfer in one text form, and the two files must
 be identical.
 
-The original has to plan a group of stations as one place. 5.2.0 does not, so use a build of its
-repository that does.
+The original has to find the best journeys to any station of a group. 5.2.0 does not, so use a
+build of its repository that does.
 
 ```sh
 TZ=UTC node test/compare/reference.mjs ../raptor gtfs.zip 2027-01-06 > original.txt
-LIN_LINKER=system lin run test/compare/port.lin gtfs.zip 2027-01-06 > port.txt
+LIN_LINKER=system lin run test/compare/port.lin -- gtfs.zip 2027-01-06 > port.txt
 cmp original.txt port.txt
 ```
 
