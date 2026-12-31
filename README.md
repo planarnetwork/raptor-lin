@@ -31,7 +31,7 @@ It works with any well-formed GTFS data set. A package is a folder of Lin files 
 ```json
 {
   "dependencies": {
-    "raptor-lin": { "repo": "planarnetwork/raptor-lin", "version": "0.3.0", "sha256": "<of the release asset>" }
+    "raptor-lin": { "repo": "planarnetwork/raptor-lin", "version": "0.4.0", "sha256": "<of the release asset>" }
   }
 }
 ```
@@ -115,6 +115,8 @@ Find results departing between a time range
 val query = createRangeQuery(network, getResults)
 val journeys = query.plan("NRW", "LST", today(), 9 * 60 * 60, 11 * 60 * 60)
 ```
+
+A range query between two stations that a footpath joins does not finish.
 
 ### Searching a whole day
 
@@ -208,16 +210,14 @@ one and 120 days from today where it does not. Planning for a date outside that 
 ## Performance
 
 `test/performance.lin` of raptor-lin 0.3.0 against the same steps on `raptor-journey-planner` 5.2.0, on a GB rail feed:
-24 group queries at 10:00, three times over. Both return 504 journeys. Best of seven runs of each.
-Load is reading the feed, pre-processing builds the network and the query, and planning is the 72
-plans, each printing its own time. The feed and the network are still held when the last time is
-taken, so releasing them is not counted.
+24 group queries at 10:00, three times over. Best of seven runs of each. Load is reading the feed
+and pre-processing builds the network and the query. The feed and the network are still held when
+the last time is taken, so releasing them is not counted.
 
 |                  | raptor-lin | original (Node 26.15.1) |
 |------------------|-----------:|------------------------:|
 | Load the feed    |     975 ms |                 2460 ms |
 | Pre-processing   |     526 ms |                  825 ms |
-| Planning         |     479 ms |                  643 ms |
 | Peak memory      |     363 MB |                  622 MB |
 
 Lin after 2.1.0, AMD Threadripper 9980X, Linux 7.0. The figures are provisional: the machine's
