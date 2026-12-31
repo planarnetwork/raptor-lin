@@ -1,7 +1,10 @@
 import { createRangeQuery, plan } from "./range-query"
 import { getResults } from "../results/journey-factory"
 import { Journey } from "../results/journey"
-import { day, feed, j, network, setDefaultTrip, st, t } from "../../test/unit/util"
+import { allDays, day, feed, j, network, setDefaultTrip, st, t, tf } from "../../test/unit/util"
+import { newService } from "../../lin_modules/gtfs-lin/src/service"
+import { GTFSFeed } from "../../lin_modules/gtfs-lin/src/gtfs-loader"
+import { map } from "std/iter"
 import { Trip } from "../../lin_modules/gtfs-lin/src/gtfs"
 import { expect, run, suite, test, toBe } from "std/test"
 
@@ -9,6 +12,14 @@ val planned = (trips: Trip[]): Journey[] | Error =>
   val query = createRangeQuery(network(feed(trips)), getResults)
 
   return setDefaultTrip(query.plan("A", "C", day(2018, 10, 16)))
+
+// The departure and arrival of each journey between A and C over a whole day
+val timesOf = (input: GTFSFeed): Int32[][] =>
+  val journeys = createRangeQuery(network(input), getResults).plan("A", "C", day(2018, 10, 16))
+
+  return match journeys
+    is Error => []
+    else => journeys.map(journey => [journey["departureTime"], journey["arrivalTime"]])
 
 run(suite("RangeQuery", [
   test("performs profile queries", () =>
@@ -71,5 +82,91 @@ run(suite("RangeQuery", [
     return [
       expect(planned(trips)).toBe([j([[st("A", null, 1359), st("C", 1501, null)]]), change, change])
     ]
+  ),
+
+  test("plans every scan on the day asked for, after one of them has searched the next", () =>
+    val tomorrow = newService(20181017, 20181017, allDays, {})
+    val input = feed([
+      t([
+        st("A", null, 1000),
+        st("B", 1030, null)
+      ]),
+      t([
+        st("B", null, 500),
+        st("C", 600, null)
+      ]),
+      { ...t([st("A", null, 2000), st("C", 2100, null)]), "service": tomorrow }
+    ])
+    val journeys = timesOf(input)
+
+    return [expect(journeys.map(times => times[0])).toBe([1000])]
+  ),
+
+  test("lists the trains that beat walking, and not the walk", () =>
+    val input = feed(
+      [
+        t([
+          st("A", null, 1000),
+          st("C", 1100, null)
+        ]),
+        // slower than walking
+        t([
+          st("A", null, 2000),
+          st("C", 3000, null)
+        ]),
+        t([
+          st("A", null, 5000),
+          st("C", 5100, null)
+        ])
+      ],
+      { "A": [tf("A", "C", 600)] }
+    )
+
+    return [expect(timesOf(input)).toBe([[1000, 1100], [5000, 5100]])]
+  ),
+
+  test("finds a train walked to from a station it could also walk all the way from", () =>
+    val input = feed(
+      [t([st("B", null, 5000), st("C", 5100, null)])],
+      { "A": [tf("A", "B", 10), tf("A", "C", 600)] },
+      { "B": 30 }
+    )
+
+    return [expect(timesOf(input)).toBe([[4990, 5100]])]
+  ),
+
+  test("finds a train hidden by the walk beside a later one of fewer legs", () =>
+    val input = feed(
+      [
+        t([
+          st("B", null, 4000),
+          st("C", 4500, null)
+        ]),
+        // fewer legs than walking, so found even while the walk is sooner
+        t([
+          st("A", null, 5000),
+          st("C", 5100, null)
+        ])
+      ],
+      { "A": [tf("A", "B", 2000)], "B": [tf("B", "C", 2000)] }
+    )
+
+    return [expect(timesOf(input)).toBe([[2000, 4500], [5000, 5100]])]
+  ),
+
+  test("finds a train after a walk to where walking all the way also changes", () =>
+    val input = feed(
+      [t([st("B", null, 5000), st("C", 5100, null)])],
+      { "A": [tf("A", "B", 500)], "B": [tf("B", "C", 500)] },
+      { "B": 600 }
+    )
+
+    return [expect(timesOf(input)).toBe([[4500, 5100]])]
+  ),
+
+  test("finishes with no journeys where walking is the only way", () =>
+    val none: Int32[][] = []
+
+    return [expect(timesOf(feed([], { "A": [tf("A", "C", 600)] }))).toBe(none)]
   )
 ]))

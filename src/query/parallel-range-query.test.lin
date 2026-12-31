@@ -87,6 +87,15 @@ run(suite("ParallelRangeQuery", [
     ]
   ),
 
+  test("does not list a walk all the way", () =>
+    // two footpaths arrive before the train does, which has fewer legs
+    val built = network(feed(trips, { "A": [tf("A", "B", 20)], "B": [tf("B", "C", 20)] }))
+
+    return [
+      expect(departureTimes(planned(built, 2, "A", 2147483647, false))).toBe([1000, 1200, 1400, 1600])
+    ]
+  ),
+
   test("returns nothing for an origin the feed has no stop for", () =>
     val none: Journey[] = []
 

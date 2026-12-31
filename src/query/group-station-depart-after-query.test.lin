@@ -26,6 +26,15 @@ val legsOf = (input: GTFSFeed, origins: StopID[], destinations: StopID[]): Strin
     is Error => [[journeys["message"]]]
     else => journeys.map(journey => journey["legs"].map(leg => "${leg["origin"]}-${leg["destination"]}"))
 
+// The departure and arrival of each journey
+val timesOf = (input: GTFSFeed, origin: StopID, destination: StopID): Int32[][] =>
+  val query = createGroupStationDepartAfterQuery(network(input), getResults, 2)
+  val journeys = query.plan([origin], [destination], april, 900)
+
+  return match journeys
+    is Error => []
+    else => journeys.map(journey => [journey["departureTime"], journey["arrivalTime"]])
+
 val oneTrip = () => [t([st("A", null, 1000), st("B", 1030, 1035), st("C", 1100, null)])]
 
 val theTrip = [j([[st("A", null, 1000), st("B", 1030, 1035), st("C", 1100, null)]])]
@@ -255,5 +264,40 @@ run(suite("GroupStationDepartAfterQuery", [
       expect(legsOf(input, ["B", "A"], ["D", "C"])).toBe(legsOf(input, ["A", "B"], ["C", "D"])),
       expect(length(legsOf(input, ["A", "B"], ["C", "D"]))).toBe(1)
     ]
+  ),
+
+  test("sets off on a walk at the time asked and arrives when it is walked", () =>
+    val input = feed([], { "A": [tf("A", "B", 10)], "B": [tf("B", "C", 20)] })
+
+    return [
+      expect(timesOf(input, "A", "B")).toBe([[900, 910]]),
+      expect(timesOf(input, "A", "C")).toBe([[900, 930]])
+    ]
+  ),
+
+  test("times a walk that has to wait for the next day from when it is walked", () =>
+    // only open early in the day, and the train gets in after it has shut
+    val input = feed(
+      [t([st("A", null, 1000), st("B", 3000, null)])],
+      { "B": [{ ...tf("B", "C", 60), "endTime": 2000 }] }
+    )
+
+    return [expect(timesOf(input, "A", "C")).toBe([[1000, 86460]])]
+  ),
+
+  test("arrives when the walk after the last train ends, where it ends after midnight", () =>
+    val input = feed(
+      [t([st("A", null, 1000), st("B", 85900, null)])],
+      { "B": [{ ...tf("B", "C", 600), "endTime": 86399 }] },
+      { "B": 300 }
+    )
+
+    return [expect(timesOf(input, "A", "C")).toBe([[1000, 86500]])]
+  ),
+
+  test("sets off in time for tomorrow's train where today is only a walk", () =>
+    val input = feed([t([st("B", null, 500), st("C", 600, null)])], { "A": [tf("A", "B", 10)] })
+
+    return [expect(timesOf(input, "A", "C")).toBe([[86890, 87000]])]
   )
 ]))

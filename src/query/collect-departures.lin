@@ -1,0 +1,31 @@
+// The times a journey could leave a stop for the trips departing another
+
+import { Time } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { StopIdx, Timetable } from "../network/timetable"
+import { for, range } from "std/iter"
+
+// Add the times a journey could leave the origin to catch a trip departing the given stop, which
+// is the trip's departure less the time it takes to walk there. The offset is that of the date in
+// the trip calendar, and only times from `from` up to `until` are added.
+export val collectDepartures = (times: { Int32: Boolean }, timetable: Timetable, stop: StopIdx, walk: Time, offset: Int32, from: Time, until: Time): Null =>
+  val routes = timetable["routes"]
+  val byStop = timetable["routesByStop"]
+  val stopOffsets = routes["stopOffsets"]
+  val tripOffsets = routes["tripOffsets"]
+  val runs = routes["calendar"]["runs"]
+
+  range(byStop["offsets"][stop], byStop["offsets"][stop + 1]).for(i =>
+    val route = byStop["route"][i]
+    val position = byStop["position"][i]
+    val stopsInRoute = stopOffsets[route + 1] - stopOffsets[route]
+    val base = routes["stopTimesBase"][route]
+
+    range(0, tripOffsets[route + 1] - tripOffsets[route]).for(t =>
+      val trip = tripOffsets[route] + t
+
+      if (runs[offset + (trip >> 3)] & 1u8 << (trip & 7)) != 0u8 then
+        val departure = routes["departures"][base + t * stopsInRoute + position] - walk
+
+        if departure >= from && departure < until then times[departure] = true
+    )
+  )

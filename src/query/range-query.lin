@@ -1,17 +1,19 @@
 // Use the Raptor algorithm to generate a full day of results.
-//
-// As in the original, a search that had to go on into later days leaves the rest of the range query
-// on the last day it searched.
 
 import { StopID, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { getDateNumber } from "../../lin_modules/gtfs-lin/src/date-util"
 import { Network } from "../network/network"
-import { Journey } from "../results/journey"
+import { StopIdx } from "../network/timetable"
+import { checkCovered, dayOffset } from "../network/trip-calendar"
+import { Journey, hasTimetableLeg } from "../results/journey"
 import { ResultsFactory } from "../results/results-factory"
 import { JourneyFilter } from "../results/filter/journey-filter"
-import { GroupStationDepartAfterQuery, createGroupStationDepartAfterQuery, planFrom } from "./group-station-depart-after-query"
-import { length, min, push } from "std/array"
+import { GroupStationDepartAfterQuery, createGroupStationDepartAfterQuery, plan } from "./group-station-depart-after-query"
+import { collectDepartures } from "./collect-departures"
+import { length, min, push, sort } from "std/array"
 import { Date } from "std/datetime"
-import { for, map, reduce, while } from "std/iter"
+import { filter, flatten, for, map, range, reduce, tryMap, while } from "std/iter"
+import { entries, keys, values } from "std/object"
 
 val ONE_DAY: Int32 = 86400
 
@@ -24,26 +26,68 @@ export val createRangeQuery = (network: Network, resultsFactory: ResultsFactory,
     "filters": filters
   }
 
-// Perform a query at midnight, and then continue to search one second after the earliest departure
-// of each set of results.
-export val plan = (query: RangeQuery, origin: StopID, destination: StopID, date: Date, time: Time = 1, endTime: Time = ONE_DAY): Journey[] | Error =>
+// The stations that can be walked to from the origin, each with how long after setting off a train
+// can be boarded there
+val onFoot = (network: Network, origin: StopID): { Int32: Time } =>
+  val reached: { Int32: Time } = {}
+  val start = network["stopIndex"][origin]
+
+  if start == null then return reached
+
+  val transfers = network["timetable"]["transfers"]
+  val interchange = network["timetable"]["interchange"]
+  val queue: StopIdx[] = [start]
+  var next = 0
+
+  reached[start] = 0
+
+  while(() =>
+    if next >= length(queue) then
+      return false
+
+    val stop = queue[next]
+
+    range(transfers["offsets"][stop], transfers["offsets"][stop + 1]).for(i =>
+      val to = transfers["destination"][i]
+      val walk = (reached[stop] ?? 0) + transfers["duration"][i] + interchange[to]
+      val known = reached[to]
+
+      if known == null || walk < known then
+        reached[to] = walk
+        queue.push(to)
+    )
+    next = next + 1
+    return true
+  )
+
+  return reached
+
+// How long walking all the way takes, or null where the destination is not walked to. The walk is
+// charged the interchange time of each station passed through, but not the last.
+val walkingTo = (network: Network, walks: { Int32: Time }, origin: StopID, destination: StopID): Time | Null =>
+  val to = network["stopIndex"][destination]
+
+  if to == null || origin == destination then return null
+
+  val walk = walks[to]
+
+  return if walk == null then null else walk - network["timetable"]["interchange"][to]
+
+val planByDepartures = (query: RangeQuery, origin: StopID, destination: StopID, date: Date, time: Time, endTime: Time): Journey[] | Error =>
   val results: Journey[] = []
   var next = time
-  var day = date
   var failure: Error | Null = null
 
   while(() =>
     if next >= endTime then
       return false
 
-    val planned = planFrom(query["groupQuery"], [origin], [destination], day, next)
+    val found = query["groupQuery"].plan([origin], [destination], date, next)
 
-    if planned is Error then
-      failure = planned
+    if found is Error then
+      failure = found
       return false
 
-    val [found, searched] = planned
-    day = searched
     found.for(journey => results.push(journey))
 
     if length(found) == 0 then
@@ -53,4 +97,66 @@ export val plan = (query: RangeQuery, origin: StopID, destination: StopID, date:
     return true
   )
 
-  return failure ?? query["filters"].reduce(results, (journeys, apply) => apply(journeys))
+  return failure ?? results
+
+// A walk hides the trains arriving after it until a search starts near enough their time, so the
+// departures of one search do not say where the next should start.
+val planBesideWalk = (query: RangeQuery, origin: StopID, destination: StopID, date: Date, time: Time, endTime: Time, walks: { Int32: Time }, walking: Time): Journey[] | Error =>
+  val network = query["groupQuery"]["network"]
+  val covered = checkCovered(network, getDateNumber(date))
+
+  if covered is Error then return covered
+
+  val timetable = network["timetable"]
+  val offset = dayOffset(timetable["routes"]["calendar"], getDateNumber(date))
+  val setOffTimes: { Int32: Boolean } = {}
+
+  if time < endTime then setOffTimes[time] = true
+
+  walks
+    .entries()
+    .for(([stop, walk]) =>
+      // a train boarded after walking longer than the whole way takes cannot beat the walk
+      if walk < walking then
+        collectDepartures(setOffTimes, timetable, stop, walk, offset, time, endTime)
+    )
+
+  val searches = setOffTimes
+    .keys()
+    .sort((a, b) => a - b)
+    .tryMap(setOff => query["groupQuery"].plan([origin], [destination], date, setOff))
+
+  if searches is Error then return searches
+
+  // the same train is found from each time until it is the next to be caught
+  val results: { String: Journey } = {}
+
+  searches
+    .flatten()
+    .filter(hasTimetableLeg)
+    .for(journey =>
+      val key = "${journey["departureTime"]} ${journey["arrivalTime"]} ${length(journey["legs"])}"
+
+      results[key] = results[key] ?? journey
+    )
+
+  return results.values().sort((a, b) => a["departureTime"] - b["departureTime"])
+
+// Perform a query at midnight, and then continue to search one second after the earliest departure
+// of each set of results.
+//
+// A journey walked all the way can set off at any time, so it is not listed. Between stations joined
+// by footpaths a search is made from every time a train can be set off for, and the trains listed are
+// those no walk beats on both arrival and number of legs.
+export val plan = (query: RangeQuery, origin: StopID, destination: StopID, date: Date, time: Time = 1, endTime: Time = ONE_DAY): Journey[] | Error =>
+  val network = query["groupQuery"]["network"]
+  val walks = onFoot(network, origin)
+  val walking = walkingTo(network, walks, origin, destination)
+  val results = if walking == null then
+    planByDepartures(query, origin, destination, date, time, endTime)
+  else
+    planBesideWalk(query, origin, destination, date, time, endTime, walks, walking)
+
+  if results is Error then return results
+
+  return query["filters"].reduce(results, (journeys, apply) => apply(journeys))
