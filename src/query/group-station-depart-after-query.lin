@@ -19,13 +19,16 @@ import { NOT_REACHED, StopIdx } from "../network/timetable"
 import { ConnectionIndex } from "../raptor/connection"
 import { RaptorAlgorithm, createRaptorAlgorithm, scan } from "../raptor/raptor-algorithm"
 import { Arrivals, Origins } from "../raptor/scan-results"
-import { Journey } from "../results/journey"
+import { AnyLeg, Journey, TimetableLeg } from "../results/journey"
 import { bestJourneys } from "../results/best-journeys"
 import { ResultsFactory } from "../results/results-factory"
 import { JourneyFilter } from "../results/filter/journey-filter"
 import { compact, contains, length, max, push, sort, unique } from "std/array"
 import { Date, addDays } from "std/datetime"
 import { filter, flatMap, map, range, reduce, some, while } from "std/iter"
+
+// Seconds in a day
+val DAY: Int32 = 86400
 
 export type GroupStationDepartAfterQuery = { "kind": "group", "network": Network, "resultsFactory": ResultsFactory, "maxSearchDays": Int32, "filters": JourneyFilter[], "raptor": RaptorAlgorithm }
 
@@ -47,7 +50,7 @@ val getFoundStations = (kConnections: ConnectionIndex, bestArrivals: Arrivals): 
     .filter(
       stop => bestArrivals[stop] != NOT_REACHED && kConnections.some(round => round[stop] != null)
     )
-    .map(stop => [stop, max([1, bestArrivals[stop] - 86400])])
+    .map(stop => [stop, max([1, bestArrivals[stop] - DAY])])
 
 // The stops the feed has, once each and in an order of their own, so that which of two equal
 // journeys is found does not depend on the order the caller listed the stations in
@@ -58,12 +61,33 @@ val toStopIndexes = (query: GroupStationDepartAfterQuery, stops: StopID[]): Stop
     .unique()
     .sort((a, b) => a - b)
 
+// A leg from the following day's scan, moved onto the clock the journey departed on.
+//
+// Each day is scanned on its own and hands back the times the feed writes for it, which count from
+// that day's midnight. The stop times are copied rather than adjusted in place: they are the feed's
+// own, shared with every other journey over the same trip. A transfer is left alone, since the times
+// it carries are the window it is available in rather than when it was made.
+val nextDay = (leg: AnyLeg): AnyLeg =>
+  match leg
+    is TimetableLeg =>
+      {
+        ...leg,
+        "stopTimes": leg["stopTimes"].map(stopTime =>
+          {
+            ...stopTime,
+            "arrivalTime": stopTime["arrivalTime"] + DAY,
+            "departureTime": stopTime["departureTime"] + DAY
+          }
+        )
+      }
+    else => leg
+
 // Add journey B to the end of journey A and correct the arrival / departure times
 val mergeJourneys = (journeyA: Journey, journeyB: Journey): Journey =>
   {
-    "legs": [...journeyA["legs"], ...journeyB["legs"]],
+    "legs": [...journeyA["legs"], ...journeyB["legs"].map(nextDay)],
     "departureTime": journeyA["departureTime"],
-    "arrivalTime": journeyB["arrivalTime"] + 86400
+    "arrivalTime": journeyB["arrivalTime"] + DAY
   }
 
 // Take the current list of journeys and prepend results based on the given kConnections
