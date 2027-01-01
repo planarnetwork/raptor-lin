@@ -8,6 +8,9 @@
 //
 // Only returns results from a single pass of the Raptor algorithm.
 //
+// The footpaths are those open by the date searched even after midnight; a search that runs on into
+// the next day takes that day's footpaths.
+//
 // Differs from the original: a date the timetable does not cover is an Error, and journeys over more
 // than three days are stitched in day order.
 

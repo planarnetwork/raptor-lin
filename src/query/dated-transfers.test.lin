@@ -1,0 +1,294 @@
+// Each query takes only the footpaths open on the date it searches.
+
+import { createDepartAfterQuery, plan } from "./depart-after-query"
+import { createGroupStationDepartAfterQuery, plan } from "./group-station-depart-after-query"
+import { createRangeQuery, plan } from "./range-query"
+import { createParallelDepartAfterQuery, plan, planGroup } from "./parallel-depart-after-query"
+import { createParallelRangeQuery, plan } from "./parallel-range-query"
+import { createRangeRaptorAlgorithm, scanDay } from "../raptor/range-raptor-algorithm"
+import { getResults } from "../results/journey-factory"
+import { Journey, TimetableLeg } from "../results/journey"
+import { Network } from "../network/network"
+import { allDays, day, feed, network, st, t, tf } from "../../test/unit/util"
+import { Transfer, TransfersByOrigin, Trip } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { getDateNumber } from "../../lin_modules/gtfs-lin/src/date-util"
+import { newService } from "../../lin_modules/gtfs-lin/src/service"
+import { join } from "std/string"
+import { push } from "std/array"
+import { Date } from "std/datetime"
+import { for, map, some } from "std/iter"
+import { await } from "std/async"
+import { expect, run, suite, test, toBe } from "std/test"
+
+// 2018: 16 October is a Tuesday, 19 a Friday, 20 a Saturday
+val TUESDAY = day(2018, 10, 16)
+val WEDNESDAY = day(2018, 10, 17)
+val THURSDAY = day(2018, 10, 18)
+val FRIDAY = day(2018, 10, 19)
+val SATURDAY = day(2018, 10, 20)
+
+val weekend = [
+  true,
+  false,
+  false,
+  false,
+  false,
+  false,
+  true
+]
+val fridays = [
+  false,
+  false,
+  false,
+  false,
+  false,
+  true,
+  false
+]
+
+val link = (duration: Int32): Transfer => tf("B", "C", duration)
+val trips = [
+  t([
+    st("A", null, 1000),
+    st("B", 1100, null)
+  ]),
+  t([
+    st("C", null, 2000),
+    st("D", 2100, null)
+  ])
+]
+
+val weekendLink: TransfersByOrigin = { "B": [{ ...link(60), "days": weekend }] }
+val fromWednesday: TransfersByOrigin = { "B": [{ ...link(60), "startDate": 20181017 }] }
+val untilWednesday: TransfersByOrigin = { "B": [{ ...link(60), "endDate": 20181017 }] }
+val twoRows: TransfersByOrigin = {
+  "B": [
+    { ...link(60), "endDate": 20181016 },
+    { ...link(90), "startDate": 20181017 }
+  ]
+}
+val unlimited: TransfersByOrigin = { "B": [link(60)] }
+
+val networkOf = (transfers: TransfersByOrigin, calls: Trip[] = trips): Network => network(feed(calls, transfers))
+
+// The trips running on one date only, so a search cannot go on to find them the next day
+val onlyOn = (date: Int32, calls: Trip[]): Trip[] =>
+  val service = newService(date, date, allDays, {})
+  return calls.map(trip => { ...trip, "service": service })
+
+// Each journey as the stations it calls at, a walk naming its duration
+val routes = (results: Journey[] | Error): String[] =>
+  match results
+    is Error => [results["message"]]
+    else =>
+      results.map(journey =>
+        journey["legs"]
+          .map(leg =>
+            match leg
+              is TimetableLeg => "${leg["origin"]}-${leg["destination"]}"
+              else => "${leg["origin"]}~${leg["destination"]} ${leg["duration"]}"
+          )
+          .join(", ")
+      )
+
+val none: String[] = []
+val through = ["A-B, B~C 60, C-D"]
+
+val departAfter = (built: Network, date: Date): String[] =>
+  routes(createDepartAfterQuery(built, getResults).plan("A", "D", date, 900))
+
+val group = (built: Network, date: Date): String[] =>
+  routes(
+    createGroupStationDepartAfterQuery(built, getResults).plan(["A"], ["D"], date, 900)
+  )
+
+val range = (built: Network, date: Date): String[] =>
+  routes(createRangeQuery(built, getResults).plan("A", "D", date))
+
+val parallelDepartAfter = (built: Network, date: Date): String[] =>
+  val query = createParallelDepartAfterQuery(built, getResults, 2)
+  return match query
+    is Error => [query["message"]]
+    else => routes(await(query.plan("A", "D", date, 900)))
+
+val parallelGroup = (built: Network, date: Date): String[] =>
+  val query = createParallelDepartAfterQuery(built, getResults, 2)
+  return match query
+    is Error => [query["message"]]
+    else => routes(await(query.planGroup(["A"], ["D"], date, 900)))
+
+val parallelRange = (built: Network, date: Date): String[] =>
+  val query = createParallelRangeQuery(built, 2)
+  return match query
+    is Error => [query["message"]]
+    else => routes(query.plan("A", "D", date))
+
+// Whether any search of range Raptor reaches D
+val rangeRaptorReaches = (built: Network, date: Date): Boolean =>
+  val to = built["stopIndex"]["D"] ?? 0
+  val reached: Boolean[] = []
+  createRangeRaptorAlgorithm(built["timetable"]).scanDay(built["stopIndex"]["A"] ?? 0, getDateNumber(date), labels =>
+    labels["reached"].for(round =>
+      if round.some(stop => stop == to) then reached.push(true)
+    )
+  )
+  return reached.some(found => found)
+
+// The journeys of every query, which are all to be the same
+val everyQuery = (built: Network, date: Date): String[][] =>
+  [
+    departAfter(built, date),
+    group(built, date),
+    range(built, date),
+    parallelDepartAfter(built, date),
+    parallelGroup(built, date),
+    parallelRange(built, date)
+  ]
+
+val all = (journeys: String[]): String[][] =>
+  [
+    journeys,
+    journeys,
+    journeys,
+    journeys,
+    journeys,
+    journeys
+  ]
+
+run(suite("dated transfers", [
+  test("takes a weekend footpath on a Saturday and not on a Tuesday", () =>
+    val built = networkOf(weekendLink)
+    return [
+      expect(everyQuery(built, TUESDAY)).toBe(all(none)),
+      expect(everyQuery(built, SATURDAY)).toBe(all(through)),
+      expect(rangeRaptorReaches(built, TUESDAY)).toBe(false),
+      expect(rangeRaptorReaches(built, SATURDAY)).toBe(true)
+    ]
+  ),
+
+  test("takes a footpath from its first date", () =>
+    val built = networkOf(fromWednesday)
+    return [
+      expect(everyQuery(networkOf(fromWednesday, onlyOn(20181016, trips)), TUESDAY)).toBe(all(none)),
+      expect(everyQuery(built, WEDNESDAY)).toBe(all(through)),
+      expect(rangeRaptorReaches(built, TUESDAY)).toBe(false),
+      expect(rangeRaptorReaches(built, WEDNESDAY)).toBe(true)
+    ]
+  ),
+
+  test("takes a footpath up to its last date", () =>
+    val built = networkOf(untilWednesday)
+    return [
+      expect(everyQuery(built, WEDNESDAY)).toBe(all(through)),
+      expect(everyQuery(built, THURSDAY)).toBe(all(none)),
+      expect(rangeRaptorReaches(built, WEDNESDAY)).toBe(true),
+      expect(rangeRaptorReaches(built, THURSDAY)).toBe(false)
+    ]
+  ),
+
+  test("takes whichever of two rows is open", () =>
+    val built = networkOf(twoRows)
+    return [
+      expect(everyQuery(built, TUESDAY)).toBe(all(through)),
+      expect(everyQuery(built, WEDNESDAY)).toBe(all(["A-B, B~C 90, C-D"]))
+    ]
+  ),
+
+  test("takes an unlimited footpath every day", () =>
+    val built = networkOf(unlimited)
+    return [
+      expect(everyQuery(built, TUESDAY)).toBe(all(through)),
+      expect(everyQuery(built, SATURDAY)).toBe(all(through))
+    ]
+  ),
+
+  test("changes the footpaths with the date of one query", () =>
+    val query = createDepartAfterQuery(networkOf(weekendLink), getResults)
+    return [
+      expect(routes(query.plan("A", "D", SATURDAY, 900))).toBe(through),
+      expect(routes(query.plan("A", "D", TUESDAY, 900))).toBe(none),
+      expect(routes(query.plan("A", "D", SATURDAY, 900))).toBe(through)
+    ]
+  ),
+
+  test("walks beside a train only while the footpath is open", () =>
+    val built = networkOf(
+      { "A": [{ ...tf("A", "B", 60), "days": weekend }] },
+      [t([st("A", null, 1000), st("B", 1600, null)])]
+    )
+    val between = (date: Date): String[][] =>
+      [
+        routes(createDepartAfterQuery(built, getResults).plan("A", "B", date, 900)),
+        routes(createRangeQuery(built, getResults).plan("A", "B", date))
+      ]
+
+    return [
+      expect(between(TUESDAY)).toBe([["A-B"], ["A-B"]]),
+      // a journey walked all the way can set off at any time, so a range query does not list it,
+      // nor the train it beats
+      expect(between(SATURDAY)).toBe([["A~B 60"], none])
+    ]
+  ),
+
+  // walking after midnight on a search of Friday is still a Friday footpath
+  test("uses the date searched for a walk after midnight", () =>
+    val overnight = [
+      t([
+        st("A", null, 86000),
+        st("B", 87000, null)
+      ]),
+      t([
+        st("C", null, 88000),
+        st("D", 89000, null)
+      ])
+    ]
+    val onFriday = networkOf({ "B": [{ ...link(60), "days": fridays }] }, onlyOn(20181019, overnight))
+    val onSaturday = networkOf({ "B": [{ ...link(60), "days": weekend }] }, onlyOn(20181019, overnight))
+
+    return [
+      expect(departAfter(onFriday, FRIDAY)).toBe(through),
+      expect(departAfter(onSaturday, FRIDAY)).toBe(none)
+    ]
+  ),
+
+  // nothing is found on the Friday, and the change at B to C is first made by Saturday's scan
+  test("takes the next day's footpaths when a search runs on into it", () =>
+    val saturday = newService(20181020, 20181020, allDays, {})
+    val nextMorning = [
+      t([
+        st("A", null, 1000),
+        st("X", 1050, null)
+      ]),
+      {
+        ...t([
+          st("X", null, 1060),
+          st("B", 1100, null)
+        ]),
+        "service": saturday
+      },
+      {
+        ...t([
+          st("C", null, 2000),
+          st("D", 2100, null)
+        ]),
+        "service": saturday
+      }
+    ]
+    val saturdays = [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+    val onSaturdays = networkOf({ "B": [{ ...link(60), "days": saturdays }] }, nextMorning)
+    val onFridays = networkOf({ "B": [{ ...link(60), "days": fridays }] }, nextMorning)
+
+    return [
+      expect(departAfter(onSaturdays, FRIDAY)).toBe(["A-X, X-B, B~C 60, C-D"]),
+      expect(departAfter(onFridays, FRIDAY)).toBe(none)
+    ]
+  )
+]))

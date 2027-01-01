@@ -7,7 +7,7 @@
 
 import { RouteCursor, canPickUp, departure, globalTrip, moveTo, stopAt } from "./route-cursor"
 import { DateNumber, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
-import { StopIdx, Timetable } from "../network/timetable"
+import { StopIdx, Timetable, Transfers } from "../network/timetable"
 import { NOT_COVERED, dayOffset } from "../network/trip-calendar"
 import { push, length, sort } from "std/array"
 import { for, map, range, while } from "std/iter"
@@ -18,10 +18,9 @@ val ONE_DAY: Int32 = 86400
 // `rides` is false where no trip can be caught that a later search did not catch
 export type SearchTime = { "time": Time, "rides": Boolean }
 
-// Every time of the day to search from, latest first
-export val searchTimes = (timetable: Timetable, cursor: RouteCursor, origin: StopIdx, date: DateNumber): SearchTime[] =>
+// Every time of the day to search from, latest first. The footpaths are those open on the date.
+export val searchTimes = (timetable: Timetable, transfers: Transfers, cursor: RouteCursor, origin: StopIdx, date: DateNumber): SearchTime[] =>
   val byStop = timetable["routesByStop"]
-  val transfers = timetable["transfers"]
   val interchange = timetable["interchange"]
   val calendar = timetable["routes"]["calendar"]
   val day = dayOffset(calendar, date)

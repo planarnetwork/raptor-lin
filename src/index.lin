@@ -22,7 +22,7 @@ import { FilterCriteria as FilterCriteria0, createMultipleCriteriaFilter as crea
 import { StopID as StopID0, Time as Time0, DateNumber as DateNumber0, StopTime as StopTime0, Transfer as Transfer0, Trip as Trip0 } from "../lin_modules/gtfs-lin/src/gtfs"
 import { GTFSFeed as GTFSFeed0, FeedInfo as FeedInfo0, loadGTFS as loadFeed } from "../lin_modules/gtfs-lin/src/gtfs-loader"
 import { LoadOptions as LoadOptions0, LoadProgress as LoadProgress0 } from "../lin_modules/gtfs-lin/src/progress"
-import { Service as Service0, LinkedService as LinkedService0, ServiceCalendar as ServiceCalendar0, newService as newService0, newLinkedService as newLinkedService0, runsOn as runsOn0 } from "../lin_modules/gtfs-lin/src/service"
+import { Service as Service0, LinkedService as LinkedService0, ServiceCalendar as ServiceCalendar0, newService as newService0, newLinkedService as newLinkedService0, runsOn as runsOn0, isTransferOpen as isTransferOpen0 } from "../lin_modules/gtfs-lin/src/service"
 import { getDateNumber as getDateNumber0, daysBetween as daysBetween0, addDays as addDays0, getDayOfWeek as getDayOfWeek0 } from "../lin_modules/gtfs-lin/src/date-util"
 import { getTime as getTime0 } from "../lin_modules/gtfs-lin/src/time-parser"
 import { ParallelDepartAfterQuery as ParallelDepartAfterQuery0, createParallelDepartAfterQuery as createParallelDepartAfterQuery0, plan as planParallelDepartAfter, planGroup as planGroup0 } from "./query/parallel-depart-after-query"
@@ -41,6 +41,7 @@ export type ParallelRangeQuery = ParallelRangeQuery0
 export val newService = newService0
 export val newLinkedService = newLinkedService0
 export val runsOn = runsOn0
+export val isTransferOpen = isTransferOpen0
 export val getDateNumber = getDateNumber0
 export val daysBetween = daysBetween0
 export val addDays = addDays0

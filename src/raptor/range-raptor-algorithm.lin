@@ -11,12 +11,13 @@
 // journey this does and also those that a later departure beats.
 
 import { Connection, ConnectionIndex, TransferIdx } from "./connection"
+import { DayTransfers, createDayTransfers, transfersOn } from "../network/day-transfers"
 import { RouteQueue, build, createRouteQueue, routeAt, startPositionOf } from "./queue"
 import { RouteCursor, arrival, canDropOff, canPickUp, createRouteCursor, globalTrip, moveTo, stopAt } from "./route-cursor"
 import { SearchTime, searchTimes } from "./search-times"
 import { NO_TRIP, TripScanner, createTripScanner, earliestTrip, startRoute } from "./trip-scanner"
 import { DateNumber, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
-import { NOT_REACHED, StopIdx, Timetable } from "../network/timetable"
+import { NOT_REACHED, StopIdx, Timetable, Transfers } from "../network/timetable"
 import { arrayAllocateFilled, length, push, slice } from "std/array"
 import { for, range, while } from "std/iter"
 
@@ -24,7 +25,9 @@ export type RangeRaptorAlgorithm = {
   "timetable": Timetable,
   // Reused by every search
   "routes": RouteCursor,
-  "queue": RouteQueue
+  "queue": RouteQueue,
+  // The footpaths of the dates searched
+  "day": DayTransfers
 }
 
 // The labels of the searches from one stop, each indexed by round and then by stop
@@ -54,7 +57,8 @@ export val createRangeRaptorAlgorithm = (timetable: Timetable): RangeRaptorAlgor
   {
     "timetable": timetable,
     "routes": createRouteCursor(timetable["routes"]),
-    "queue": createRouteQueue(length(timetable["routes"]["stopOffsets"]) - 1)
+    "queue": createRouteQueue(length(timetable["routes"]["stopOffsets"]) - 1),
+    "day": createDayTransfers(timetable["transfers"])
   }
 
 val noConnections = (numStops: Int32): (Connection | TransferIdx | Null)[] =>
@@ -147,9 +151,8 @@ val scanRoutes = (raptor: RangeRaptorAlgorithm, search: Search, trips: TripScann
     )
   )
 
-val scanTransfers = (raptor: RangeRaptorAlgorithm, search: Search, k: Int32, markedStops: StopIdx[]): Null =>
+val scanTransfers = (raptor: RangeRaptorAlgorithm, search: Search, transfers: Transfers, k: Int32, markedStops: StopIdx[]): Null =>
   val interchange = raptor["timetable"]["interchange"]
-  val transfers = raptor["timetable"]["transfers"]
   val offsets = transfers["offsets"]
   val arrivals = search["labels"]["arrivals"][k]
 
@@ -165,7 +168,7 @@ val scanTransfers = (raptor: RangeRaptorAlgorithm, search: Search, k: Int32, mar
     )
   )
 
-val searchFrom = (raptor: RangeRaptorAlgorithm, search: Search, trips: TripScanner, origin: StopIdx, at: SearchTime): Null =>
+val searchFrom = (raptor: RangeRaptorAlgorithm, search: Search, trips: TripScanner, transfers: Transfers, origin: StopIdx, at: SearchTime): Null =>
   val labels = search["labels"]
 
   labels["arrivals"].for(arrivals => arrivals[origin] = at["time"])
@@ -186,7 +189,7 @@ val searchFrom = (raptor: RangeRaptorAlgorithm, search: Search, trips: TripScann
     search["improved"] = []
 
     if at["rides"] then scanRoutes(raptor, search, trips, k, markedStops)
-    scanTransfers(raptor, search, k, markedStops)
+    scanTransfers(raptor, search, transfers, k, markedStops)
 
     markedStops.for(stop => search["boarding"][stop] = NOT_REACHED)
     markedStops = search["improved"]
@@ -202,7 +205,9 @@ export val scanDay = (raptor: RangeRaptorAlgorithm, origin: StopIdx, date: DateN
   val trips = createTripScanner(raptor["timetable"]["routes"], date)
   val search = createSearch(length(raptor["timetable"]["interchange"]))
 
-  searchTimes(raptor["timetable"], raptor["routes"], origin, date).for(at =>
-    searchFrom(raptor, search, trips, origin, at)
+  val transfers = raptor["day"].transfersOn(date)
+
+  searchTimes(raptor["timetable"], transfers, raptor["routes"], origin, date).for(at =>
+    searchFrom(raptor, search, trips, transfers, origin, at)
     found(search["labels"])
   )
