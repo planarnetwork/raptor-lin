@@ -9,7 +9,7 @@ import { GTFSFeed } from "../../lin_modules/gtfs-lin/src/gtfs-loader"
 import { coupledTripIds } from "../../lin_modules/gtfs-lin/src/linked-trips"
 import { getDateNumber, getDayOfWeek } from "../../lin_modules/gtfs-lin/src/date-util"
 import { normalise } from "../../lin_modules/gtfs-lin/src/normalise"
-import { runsOn } from "../../lin_modules/gtfs-lin/src/service"
+import { isDated, runsOn } from "../../lin_modules/gtfs-lin/src/service"
 import { createTripCalendar, getCalendarWindow } from "./trip-calendar"
 import { DROP_OFF, PICK_UP, RouteIdx, StopIdx, Timetable, Transfers } from "./timetable"
 import { arrayAllocateFilled, length, push, slice, sortBy } from "std/array"
@@ -189,7 +189,8 @@ val indexTransfers = (transfers: Transfer[], stopIndex: { StopID: StopIdx }, num
     "destination": destination,
     "duration": duration,
     "from": from,
-    "until": until
+    "until": until,
+    "dated": if transfers.some(isDated) then transfers else null
   }
 
 val buildNetwork = (feed: GTFSFeed): Network | Error =>

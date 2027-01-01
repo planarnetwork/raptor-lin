@@ -31,7 +31,7 @@ It works with any well-formed GTFS data set. A package is a folder of Lin files 
 ```json
 {
   "dependencies": {
-    "raptor-lin": { "repo": "planarnetwork/raptor-lin", "version": "0.5.0", "sha256": "<of the release asset>" }
+    "raptor-lin": { "repo": "planarnetwork/raptor-lin", "version": "0.6.0", "sha256": "<of the release asset>" }
   }
 }
 ```
@@ -204,6 +204,10 @@ boarded at and the stop alighted at. `network["stations"]` maps a stop to the st
 planned it as.
 
 ## Dates
+
+A footpath may be limited to a first date, a last date and days of the week, and every query takes
+only those open by the date searched even after midnight; a search that runs on into the next day
+takes that day's footpaths.
 
 The timetable holds a calendar for a fixed period, taken from `feed_info.txt` where the feed gives
 one and 120 days from today where it does not. Planning for a date outside that period returns an

@@ -3,7 +3,8 @@
 import { StopID, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
 import { getDateNumber } from "../../lin_modules/gtfs-lin/src/date-util"
 import { Network } from "../network/network"
-import { StopIdx } from "../network/timetable"
+import { StopIdx, Transfers } from "../network/timetable"
+import { transfersOn } from "../network/day-transfers"
 import { checkCovered, dayOffset } from "../network/trip-calendar"
 import { Journey, hasTimetableLeg } from "../results/journey"
 import { ResultsFactory } from "../results/results-factory"
@@ -28,13 +29,12 @@ export val createRangeQuery = (network: Network, resultsFactory: ResultsFactory,
 
 // The stations that can be walked to from the origin, each with how long after setting off a train
 // can be boarded there
-val onFoot = (network: Network, origin: StopID): { Int32: Time } =>
+val onFoot = (network: Network, transfers: Transfers, origin: StopID): { Int32: Time } =>
   val reached: { Int32: Time } = {}
   val start = network["stopIndex"][origin]
 
   if start == null then return reached
 
-  val transfers = network["timetable"]["transfers"]
   val interchange = network["timetable"]["interchange"]
   val queue: StopIdx[] = [start]
   var next = 0
@@ -150,7 +150,8 @@ val planBesideWalk = (query: RangeQuery, origin: StopID, destination: StopID, da
 // those no walk beats on both arrival and number of legs.
 export val plan = (query: RangeQuery, origin: StopID, destination: StopID, date: Date, time: Time = 1, endTime: Time = ONE_DAY): Journey[] | Error =>
   val network = query["groupQuery"]["network"]
-  val walks = onFoot(network, origin)
+  val transfers = query["groupQuery"]["raptor"]["day"].transfersOn(getDateNumber(date))
+  val walks = onFoot(network, transfers, origin)
   val walking = walkingTo(network, walks, origin, destination)
   val results = if walking == null then
     planByDepartures(query, origin, destination, date, time, endTime)

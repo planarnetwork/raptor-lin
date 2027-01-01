@@ -1,0 +1,57 @@
+// The footpaths open on a date.
+//
+// A scan reads the footpaths as flat arrays, so those closed on a date are left out of a copy of the
+// arrays rather than asked about at each stop. Each date's copy is kept once made.
+
+import { arrayAllocateFilled, length, push } from "std/array"
+import { for, map, range } from "std/iter"
+import { DateNumber, Transfer } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { getDayOfWeek } from "../../lin_modules/gtfs-lin/src/date-util"
+import { isTransferOpen } from "../../lin_modules/gtfs-lin/src/service"
+import { Transfers } from "./timetable"
+
+export type DayTransfers = { "transfers": Transfers, "open": { Int32: Transfers } }
+
+export val createDayTransfers = (transfers: Transfers): DayTransfers =>
+  {
+    "transfers": transfers,
+    "open": {}
+  }
+
+val openTransfers = (transfers: Transfers, feed: Transfer[], date: DateNumber): Transfers =>
+  val dow = getDayOfWeek(date)
+  val offsets = transfers["offsets"]
+  val index = transfers["index"]
+  val openOffsets = arrayAllocateFilled(length(offsets), 0)
+  val kept: Int32[] = []
+
+  range(0, length(offsets) - 1).for(stop =>
+    range(offsets[stop], offsets[stop + 1]).for(i =>
+      if isTransferOpen(feed[index[i]], date, dow) then kept.push(i)
+    )
+    openOffsets[stop + 1] = length(kept)
+  )
+
+  return {
+    "offsets": openOffsets,
+    "index": kept.map(i => index[i]),
+    "destination": kept.map(i => transfers["destination"][i]),
+    "duration": kept.map(i => transfers["duration"][i]),
+    "from": kept.map(i => transfers["from"][i]),
+    "until": kept.map(i => transfers["until"][i]),
+    "dated": null
+  }
+
+// The footpaths to scan on the date. Where none is dated, these are all of them.
+export val transfersOn = (day: DayTransfers, date: DateNumber): Transfers =>
+  val feed = day["transfers"]["dated"]
+
+  if feed == null then return day["transfers"]
+
+  val made = day["open"][date]
+  if made != null then return made
+
+  val open = openTransfers(day["transfers"], feed, date)
+  day["open"][date] = open
+
+  return open

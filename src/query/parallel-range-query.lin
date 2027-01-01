@@ -16,7 +16,8 @@
 import { StopID, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
 import { getDateNumber } from "../../lin_modules/gtfs-lin/src/date-util"
 import { Network } from "../network/network"
-import { StopIdx } from "../network/timetable"
+import { StopIdx, Transfers } from "../network/timetable"
+import { createDayTransfers, transfersOn } from "../network/day-transfers"
 import { NOT_COVERED, dayOffset } from "../network/trip-calendar"
 import { Journey, hasTimetableLeg } from "../results/journey"
 import { getResults } from "../results/journey-factory"
@@ -53,14 +54,13 @@ export val createParallelRangeQuery = (network: Network, threads: Int32, filters
 // A journey does not have to start on a vehicle at the origin, it can walk somewhere else and
 // board there, so the times trips leave the far end of a footpath count too, less the time the
 // walk takes.
-val departureTimes = (network: Network, origin: StopID, date: Date, from: Time, until: Time): Time[] =>
+val departureTimes = (network: Network, transfers: Transfers, origin: StopID, date: Date, from: Time, until: Time): Time[] =>
   val stop = network["stopIndex"][origin]
   val none: Time[] = []
 
   if stop == null then return none
 
   val timetable = network["timetable"]
-  val transfers = timetable["transfers"]
   val offset = dayOffset(network["timetable"]["routes"]["calendar"], getDateNumber(date))
 
   if offset == NOT_COVERED then return none
@@ -92,7 +92,8 @@ export val plan = (query: ParallelRangeQuery, origin: StopID, destination: StopI
   val network = query["network"]
   val resultsFactory = query["resultsFactory"]
   val pool = query["pool"]
-  val departures = departureTimes(network, origin, date, time, endTime)
+  val transfers = createDayTransfers(network["timetable"]["transfers"]).transfersOn(getDateNumber(date))
+  val departures = departureTimes(network, transfers, origin, date, time, endTime)
   val results: Journey[] = []
   var i = 0
   var failure: Error | Null = null
