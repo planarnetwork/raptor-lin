@@ -10,7 +10,7 @@ import { Journey, hasTimetableLeg } from "../results/journey"
 import { ResultsFactory } from "../results/results-factory"
 import { JourneyFilter } from "../results/filter/journey-filter"
 import { GroupStationDepartAfterQuery, createGroupStationDepartAfterQuery, plan } from "./group-station-depart-after-query"
-import { collectDepartures } from "./collect-departures"
+import { collectClosings, collectDepartures } from "./collect-departures"
 import { length, min, push, sort } from "std/array"
 import { Date } from "std/datetime"
 import { filter, flatten, for, map, range, reduce, tryMap, while } from "std/iter"
@@ -88,12 +88,15 @@ val planByDepartures = (query: RangeQuery, origin: StopID, destination: StopID, 
       failure = found
       return false
 
-    found.for(journey => results.push(journey))
+    // one only walked, on a later day, sets off whenever it is searched from
+    val trains = found.filter(hasTimetableLeg)
 
-    if length(found) == 0 then
+    trains.for(journey => results.push(journey))
+
+    if length(trains) == 0 then
       return false
 
-    next = found.map(journey => journey["departureTime"]).min() + 1
+    next = trains.map(journey => journey["departureTime"]).min() + 1
     return true
   )
 
@@ -101,7 +104,7 @@ val planByDepartures = (query: RangeQuery, origin: StopID, destination: StopID, 
 
 // A walk hides the trains arriving after it until a search starts near enough their time, so the
 // departures of one search do not say where the next should start.
-val planBesideWalk = (query: RangeQuery, origin: StopID, destination: StopID, date: Date, time: Time, endTime: Time, walks: { Int32: Time }, walking: Time): Journey[] | Error =>
+val planBesideWalk = (query: RangeQuery, transfers: Transfers, origin: StopID, destination: StopID, date: Date, time: Time, endTime: Time, walks: { Int32: Time }, walking: Time): Journey[] | Error =>
   val network = query["groupQuery"]["network"]
   val covered = checkCovered(network, getDateNumber(date))
 
@@ -112,6 +115,7 @@ val planBesideWalk = (query: RangeQuery, origin: StopID, destination: StopID, da
   val setOffTimes: { Int32: Boolean } = {}
 
   if time < endTime then setOffTimes[time] = true
+  collectClosings(setOffTimes, transfers, network["stopIndex"][origin] ?? 0, time, endTime)
 
   walks
     .entries()
@@ -156,7 +160,7 @@ export val plan = (query: RangeQuery, origin: StopID, destination: StopID, date:
   val results = if walking == null then
     planByDepartures(query, origin, destination, date, time, endTime)
   else
-    planBesideWalk(query, origin, destination, date, time, endTime, walks, walking)
+    planBesideWalk(query, transfers, origin, destination, date, time, endTime, walks, walking)
 
   if results is Error then return results
 

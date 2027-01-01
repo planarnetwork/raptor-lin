@@ -10,6 +10,7 @@ import { coupledTripIds } from "../../lin_modules/gtfs-lin/src/linked-trips"
 import { getDateNumber, getDayOfWeek } from "../../lin_modules/gtfs-lin/src/date-util"
 import { normalise } from "../../lin_modules/gtfs-lin/src/normalise"
 import { isDated, runsOn } from "../../lin_modules/gtfs-lin/src/service"
+import { hoursOf } from "../../lin_modules/gtfs-lin/src/transfer-hours"
 import { createTripCalendar, getCalendarWindow } from "./trip-calendar"
 import { DROP_OFF, PICK_UP, RouteIdx, StopIdx, Timetable, Transfers } from "./timetable"
 import { arrayAllocateFilled, length, push, slice, sortBy } from "std/array"
@@ -168,8 +169,7 @@ val indexTransfers = (transfers: Transfer[], stopIndex: { StopID: StopIdx }, num
   val index = arrayAllocateFilled(count, 0)
   val destination = arrayAllocateFilled(count, 0)
   val duration = arrayAllocateFilled(count, 0)
-  val from = arrayAllocateFilled(count, 0)
-  val until = arrayAllocateFilled(count, 0)
+  val hours = transfers.map(transfer => hoursOf(transfer, true))
   val next = offsets.slice(0)
 
   transfers.for((transfer, i) =>
@@ -179,8 +179,7 @@ val indexTransfers = (transfers: Transfer[], stopIndex: { StopID: StopIdx }, num
     index[at] = i
     destination[at] = stopIndex[transfer["destination"]] ?? 0
     duration[at] = transfer["duration"]
-    from[at] = transfer["startTime"]
-    until[at] = transfer["endTime"]
+    hours[at] = hoursOf(transfer, true)
   )
 
   return {
@@ -188,8 +187,7 @@ val indexTransfers = (transfers: Transfer[], stopIndex: { StopID: StopIdx }, num
     "index": index,
     "destination": destination,
     "duration": duration,
-    "from": from,
-    "until": until,
+    "hours": hours,
     "dated": if transfers.some(isDated) then transfers else null
   }
 

@@ -31,7 +31,7 @@ It works with any well-formed GTFS data set. A package is a folder of Lin files 
 ```json
 {
   "dependencies": {
-    "raptor-lin": { "repo": "planarnetwork/raptor-lin", "version": "0.6.0", "sha256": "<of the release asset>" }
+    "raptor-lin": { "repo": "planarnetwork/raptor-lin", "version": "0.7.0", "sha256": "<of the release asset>" }
   }
 }
 ```
@@ -206,8 +206,19 @@ planned it as.
 ## Dates
 
 A footpath may be limited to a first date, a last date and days of the week, and every query takes
-only those open by the date searched even after midnight; a search that runs on into the next day
-takes that day's footpaths.
+only those open on the date it searches. After midnight of that search a footpath must be open on the
+next date too, and is otherwise shut from 24:00; one open on the next date but not on the date
+searched is not used; past 48:00 every footpath is shut. A search that runs on into the next day
+takes that day's footpaths. It runs on only where nothing is found, so a journey of one day that
+arrives after midnight is returned even where a train of the next would arrive sooner.
+
+A footpath with a `start_time` and `end_time` can be set off on from the one to the other, both
+included. A passenger there while it is closed waits for it to next open, that day or the next, and
+sets off then. The hours repeat daily, so 24:10 is read as 00:10. One open by 00:01 until 23:58 or
+later has no hours.
+
+The times listed for a journey leave out interchange time: they are those of walking straight on
+from one leg to the next.
 
 The timetable holds a calendar for a fixed period, taken from `feed_info.txt` where the feed gives
 one and 120 days from today where it does not. Planning for a date outside that period returns an

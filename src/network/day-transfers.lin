@@ -8,6 +8,7 @@ import { for, map, range } from "std/iter"
 import { DateNumber, Transfer } from "../../lin_modules/gtfs-lin/src/gtfs"
 import { getDayOfWeek } from "../../lin_modules/gtfs-lin/src/date-util"
 import { isTransferOpen } from "../../lin_modules/gtfs-lin/src/service"
+import { hoursOn } from "../../lin_modules/gtfs-lin/src/transfer-hours"
 import { Transfers } from "./timetable"
 
 export type DayTransfers = { "transfers": Transfers, "open": { Int32: Transfers } }
@@ -37,8 +38,7 @@ val openTransfers = (transfers: Transfers, feed: Transfer[], date: DateNumber): 
     "index": kept.map(i => index[i]),
     "destination": kept.map(i => transfers["destination"][i]),
     "duration": kept.map(i => transfers["duration"][i]),
-    "from": kept.map(i => transfers["from"][i]),
-    "until": kept.map(i => transfers["until"][i]),
+    "hours": kept.map(i => hoursOn(feed[index[i]], date)),
     "dated": null
   }
 

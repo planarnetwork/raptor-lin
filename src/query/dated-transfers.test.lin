@@ -230,8 +230,7 @@ run(suite("dated transfers", [
     ]
   ),
 
-  // walking after midnight on a search of Friday is still a Friday footpath
-  test("uses the date searched for a walk after midnight", () =>
+  test("walks after midnight only a footpath open on the next date too", () =>
     val overnight = [
       t([
         st("A", null, 86000),
@@ -244,9 +243,23 @@ run(suite("dated transfers", [
     ]
     val onFriday = networkOf({ "B": [{ ...link(60), "days": fridays }] }, onlyOn(20181019, overnight))
     val onSaturday = networkOf({ "B": [{ ...link(60), "days": weekend }] }, onlyOn(20181019, overnight))
+    val fridayAndSaturday = [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+    val onBoth = networkOf(
+      { "B": [{ ...link(60), "days": fridayAndSaturday }] },
+      onlyOn(20181019, overnight)
+    )
 
     return [
-      expect(departAfter(onFriday, FRIDAY)).toBe(through),
+      expect(departAfter(onBoth, FRIDAY)).toBe(through),
+      expect(departAfter(onFriday, FRIDAY)).toBe(none),
       expect(departAfter(onSaturday, FRIDAY)).toBe(none)
     ]
   ),

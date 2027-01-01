@@ -76,8 +76,8 @@ export val searchTimes = (timetable: Timetable, transfers: Transfers, cursor: Ro
         val known = walks[to]
 
         // the latest and the soonest one can set off and take this footpath while it is open
-        addRide(transfers["until"][i] - total)
-        addWalk(transfers["from"][i] - total)
+        addRide(transfers["hours"][i]["closes"] - total)
+        addWalk(transfers["hours"][i]["opens"] - total)
 
         // a longer walk counts too: its footpaths may be open when the quickest one's are not
         addDepartures(to, total)
