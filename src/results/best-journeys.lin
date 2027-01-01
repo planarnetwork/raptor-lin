@@ -9,21 +9,13 @@ import { Journey, TimetableLeg } from "./journey"
 import { length, push, sort } from "std/array"
 import { filter, map, reduce } from "std/iter"
 
-// What a journey is ranked on, read off its legs
+// What a journey is ranked on
 type Ranked = { "journey": Journey, "arrival": Time, "trains": Int32, "legs": Int32 }
 
-// It arrives when its last train does, plus the walks after it. A journey made only of walks has no
-// times of its own, so it sets off when the query does.
-val rank = (journey: Journey, departAfter: Time): Ranked =>
-  val arrival = journey["legs"].reduce(departAfter, (time, leg) =>
-    match leg
-      is TimetableLeg => leg["stopTimes"][length(leg["stopTimes"]) - 1]["arrivalTime"]
-      else => time + leg["duration"]
-  )
-
-  return {
+val rank = (journey: Journey): Ranked =>
+  {
     "journey": journey,
-    "arrival": arrival,
+    "arrival": journey["arrivalTime"],
     "trains": length(journey["legs"].filter(leg => leg is TimetableLeg)),
     "legs": length(journey["legs"])
   }
@@ -44,8 +36,8 @@ val byLegs = (a: Ranked, b: Ranked): Int32 =>
   else
     a["arrival"] - b["arrival"]
 
-export val bestJourneys = (journeys: Journey[], departAfter: Time): Journey[] =>
-  val sorted = journeys.map(journey => rank(journey, departAfter)).sort(byArrival)
+export val bestJourneys = (journeys: Journey[]): Journey[] =>
+  val sorted = journeys.map(rank).sort(byArrival)
   val ranked = sorted
     .filter(
       (a, i) => i == 0 || a["arrival"] != sorted[i - 1]["arrival"] || a["trains"] != sorted[i - 1]["trains"]

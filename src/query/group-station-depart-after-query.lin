@@ -8,13 +8,13 @@
 //
 // Only returns results from a single pass of the Raptor algorithm.
 //
-// The footpaths are those open by the date searched even after midnight; a search that runs on into
-// the next day takes that day's footpaths.
+// The footpaths are those open on the date searched; a search that runs on into the next day takes
+// that day's footpaths.
 //
 // Differs from the original: a date the timetable does not cover is an Error, and journeys over more
 // than three days are stitched in day order.
 
-import { StopID, Time, Transfer } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { DateNumber, StopID, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
 import { getDateNumber } from "../../lin_modules/gtfs-lin/src/date-util"
 import { Network } from "../network/network"
 import { checkCovered } from "../network/trip-calendar"
@@ -25,6 +25,7 @@ import { Arrivals, Origins } from "../raptor/scan-results"
 import { AnyLeg, Journey, TimetableLeg, hasTimetableLeg } from "../results/journey"
 import { bestJourneys } from "../results/best-journeys"
 import { ResultsFactory } from "../results/results-factory"
+import { setOffBy } from "../results/journey-factory"
 import { JourneyFilter } from "../results/filter/journey-filter"
 import { compact, contains, length, max, push, sort, unique } from "std/array"
 import { Date, addDays } from "std/datetime"
@@ -45,8 +46,8 @@ export val createGroupStationDepartAfterQuery = (network: Network, resultsFactor
     "raptor": createRaptorAlgorithm(network["timetable"])
   }
 
-// One day's scan: what it found, and the times it started from
-type Scan = { "kConnections": ConnectionIndex, "origins": Origins }
+// One day's scan: what it found, the times it started from and the date it searched
+type Scan = { "kConnections": ConnectionIndex, "origins": Origins, "date": DateNumber }
 
 // Take all the stops visited and set the departure time for the next day as the best arrival time
 // at that stop minus 1 day. This prevents invalid departures where the arrival time at a stop is
@@ -88,43 +89,20 @@ val nextDay = (leg: AnyLeg): AnyLeg =>
       }
     else => leg
 
-// How long a journey made only of walks takes
-val walkingTime = (journey: Journey): Time =>
-  journey["legs"].reduce(0, (total, leg) =>
-    match leg
-      is TimetableLeg => total
-      else => total + leg["duration"]
-  )
-
 // Walks with no train before them are left until there is just time to catch the next day's
-val departureOf = (journeyA: Journey, journeyB: Journey): Time =>
+val departureOf = (journeyA: Journey, journeyB: Journey, date: DateNumber): Time =>
   if !journeyA.hasTimetableLeg() && journeyB.hasTimetableLeg() then
-    journeyB["departureTime"] + DAY - walkingTime(journeyA)
+    setOffBy(journeyA["legs"], journeyB["departureTime"] + DAY, date)
   else
     journeyA["departureTime"]
 
-// Walks with no train after them follow straight on, unless the first has shut for the day
-val arrivalOf = (journeyA: Journey, journeyB: Journey): Time =>
-  if journeyB.hasTimetableLeg() then return journeyB["arrivalTime"] + DAY
-
-  val arrived = journeyA["arrivalTime"]
-  val first = journeyB["legs"][0]
-  val setOff = match first
-    is Transfer =>
-      if arrived > first["endTime"] then
-        max([arrived, DAY + first["startTime"]])
-      else
-        arrived
-    else => arrived
-
-  return setOff + walkingTime(journeyB)
-
-// Add journey B to the end of journey A and correct the arrival / departure times
-val mergeJourneys = (journeyA: Journey, journeyB: Journey): Journey =>
+// Add journey B to the end of journey A and correct the arrival / departure times. The date is the one
+// journey A was found on.
+val mergeJourneys = (journeyA: Journey, journeyB: Journey, date: DateNumber): Journey =>
   {
     "legs": [...journeyA["legs"], ...journeyB["legs"].map(nextDay)],
-    "departureTime": departureOf(journeyA, journeyB),
-    "arrivalTime": arrivalOf(journeyA, journeyB)
+    "departureTime": departureOf(journeyA, journeyB, date),
+    "arrivalTime": journeyB["arrivalTime"] + DAY
   }
 
 // Take the current list of journeys and prepend results based on the given kConnections
@@ -136,7 +114,18 @@ val completeJourneys = (query: GroupStationDepartAfterQuery, results: Journey[],
     // find some results to the origin of that result and merge them together
     val origin = network["stopIndex"][journeyB["legs"][0]["origin"]] ?? 0
 
-    return getResults(day["kConnections"], origin, network, day["origins"]).map(journeyA => mergeJourneys(journeyA, journeyB))
+    val change = if journeyB.hasTimetableLeg() then
+      network["timetable"]["interchange"][origin]
+    else
+      0
+
+    // an origin of the next day's scan was reached as soon as the fastest journey to it, which the others
+    // may be too late for
+    return getResults(day["kConnections"], origin, network, day["origins"], day["date"])
+      .filter(
+        journeyA => journeyA["arrivalTime"] + change <= journeyB["departureTime"] + DAY
+      )
+      .map(journeyA => mergeJourneys(journeyA, journeyB, day["date"]))
   )
 
 // Create journeys that may span multiple days by stitching together multiple kConnection results
@@ -147,7 +136,7 @@ val getJourneysFromConnections = (query: GroupStationDepartAfterQuery, latest: S
   val kConnections = latest["kConnections"]
   val initialResults: Journey[] = destinations
     .filter(d => kConnections.some(round => round[d] != null))
-    .flatMap(d => getResults(kConnections, d, network, latest["origins"]))
+    .flatMap(d => getResults(kConnections, d, network, latest["origins"], latest["date"]))
   val days = length(previousDays)
 
   // work back through each previous day pre-pending journeys
@@ -183,9 +172,14 @@ export val plan = (query: GroupStationDepartAfterQuery, origins: StopID[], desti
     // a later day's rounds count only that day's legs, so an arrival in one says nothing about the
     // journeys of fewer legs altogether, and that day is scanned one to all
     val bounds: StopIdx[] = if searched == 0 then destinationStops else []
-    val [kConnections, bestArrivals] = scan(query["raptor"], originTimes, getDateNumber(day), bounds)
+    val dateNumber = getDateNumber(day)
+    val [kConnections, bestArrivals] = scan(query["raptor"], originTimes, dateNumber, bounds)
 
-    val latest: Scan = { "kConnections": kConnections, "origins": originTimes }
+    val latest: Scan = {
+      "kConnections": kConnections,
+      "origins": originTimes,
+      "date": dateNumber
+    }
 
     results = getJourneysFromConnections(query, latest, previousDays, destinationStops)
 
@@ -199,6 +193,6 @@ export val plan = (query: GroupStationDepartAfterQuery, origins: StopID[], desti
     return true
   )
 
-  val best = bestJourneys(results, time)
+  val best = bestJourneys(results)
 
   return query["filters"].reduce(best, (journeys, apply) => apply(journeys))

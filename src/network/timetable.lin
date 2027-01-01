@@ -2,6 +2,7 @@
 // slice.
 
 import { Transfer } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { TransferHours } from "../../lin_modules/gtfs-lin/src/transfer-hours"
 import { TripCalendar } from "./trip-calendar"
 
 // Arrival time used for a stop that has not been reached. Larger than any real arrival time, so it
@@ -62,10 +63,7 @@ export type Transfers = {
   "index": Int32[],
   "destination": Int32[],
   "duration": Int32[],
-  // Earliest time the footpath can be used
-  "from": Int32[],
-  // Latest time the footpath can be used
-  "until": Int32[],
+  "hours": TransferHours[],
   // The network's transfers, by index, where any of them is limited to some dates. Null where none
   // is, and every footpath here is open on every date.
   "dated": Transfer[] | Null

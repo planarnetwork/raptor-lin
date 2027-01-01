@@ -1,7 +1,8 @@
 // The times a journey could leave a stop for the trips departing another
 
 import { Time } from "../../lin_modules/gtfs-lin/src/gtfs"
-import { StopIdx, Timetable } from "../network/timetable"
+import { StopIdx, Timetable, Transfers } from "../network/timetable"
+import { hasHours } from "../../lin_modules/gtfs-lin/src/transfer-hours"
 import { for, range } from "std/iter"
 
 // Add the times a journey could leave the origin to catch a trip departing the given stop, which
@@ -28,4 +29,15 @@ export val collectDepartures = (times: { Int32: Boolean }, timetable: Timetable,
 
         if departure >= from && departure < until then times[departure] = true
     )
+  )
+
+// Add the closing of each footpath with hours out of the stop, the last time to set off on it, which
+// for a trip well after it is no departure less the walk
+export val collectClosings = (times: { Int32: Boolean }, transfers: Transfers, stop: StopIdx, from: Time, until: Time): Null =>
+  range(transfers["offsets"][stop], transfers["offsets"][stop + 1]).for(i =>
+    val hours = transfers["hours"][i]
+    val closes = hours["closes"]
+
+    if hasHours(hours) && closes >= from && closes < until then
+      times[closes] = true
   )

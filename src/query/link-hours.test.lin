@@ -1,0 +1,242 @@
+// Every query sets off on a footpath within its hours, waiting for it to open.
+
+import { map } from "std/iter"
+import { await } from "std/async"
+import { Date } from "std/datetime"
+import { expect, toBe, test, suite, run } from "std/test"
+import { Time, Transfer, Trip } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { createDepartAfterQuery, plan } from "./depart-after-query"
+import { createRangeQuery, plan } from "./range-query"
+import { createParallelRangeQuery, plan } from "./parallel-range-query"
+import { getResults } from "../results/journey-factory"
+import { Journey } from "../results/journey"
+import { day, feed, network, st, t, tf } from "../../test/unit/util"
+
+// 2018: 16 October is a Tuesday
+val TUESDAY = day(2018, 10, 16)
+
+val hour = (h: Int32, m: Int32 = 0): Time => h * 3600 + m * 60
+
+// A ten minute footpath open from the one time to the other
+val open = (origin: String, destination: String, from: Time, until: Time): Transfer =>
+  {
+    ...tf(origin, destination, 600),
+    "startTime": from,
+    "endTime": until
+  }
+
+val morning = open("B", "C", hour(6), hour(7))
+
+val ride = (origin: String, destination: String, departs: Time): Trip =>
+  t([
+    st(origin, null, departs),
+    st(destination, departs + 600, null)
+  ])
+
+val times = (journeys: Journey[] | Error): Time[][] =>
+  match journeys
+    is Error => []
+    else => journeys.map(journey => [journey["departureTime"], journey["arrivalTime"]])
+
+// Each journey's departure and arrival, searching one day
+val after = (trips: Trip[], transfers: Transfer[], origin: String, destination: String, from: Time): Time[][] =>
+  val built = network(feed(trips, indexed(transfers)))
+  return times(
+    createDepartAfterQuery(built, getResults, 1).plan(origin, destination, TUESDAY, from)
+  )
+
+val indexed = (transfers: Transfer[]): { String: Transfer[] } =>
+  val index: { String: Transfer[] } = {}
+  transfers.map(transfer =>
+    index[transfer["origin"]] = [...index[transfer["origin"]] ?? [], transfer]
+    return null
+  )
+  return index
+
+// A train from A reaching B at the time, and the footpath onwards
+val reached = (arrives: Time): Time[][] =>
+  after([ride("A", "B", arrives - 600)], [morning], "A", "C", 0)
+
+val none: Time[][] = []
+
+run(suite("footpath hours", [
+  test("waits for a footpath to open and sets off from its opening to its closing inclusive", () =>
+    [
+      expect(reached(hour(5))).toBe([[hour(4, 50), hour(6, 10)]]),
+      expect(reached(hour(6))).toBe([[hour(5, 50), hour(6, 10)]]),
+      expect(reached(hour(6, 55))).toBe([[hour(6, 45), hour(7, 5)]]),
+      expect(reached(hour(7))).toBe([[hour(6, 50), hour(7, 10)]])
+    ]
+  ),
+
+  test("waits for tomorrow's opening, before and after midnight", () =>
+    [
+      expect(reached(hour(7, 1))).toBe([[hour(6, 51), hour(30, 10)]]),
+      expect(reached(hour(23, 30))).toBe([[hour(23, 20), hour(30, 10)]]),
+      expect(reached(hour(30, 10))).toBe([[hour(30), hour(30, 20)]]),
+      expect(reached(hour(31, 10))).toBe(none)
+    ]
+  ),
+
+  // the latest the footpath can be set off on and still make the train
+  test("works a journey back through a footpath to before it closes", () =>
+    val link = open("A", "B", hour(6), hour(7))
+    return [
+      expect(after([ride("B", "C", hour(9))], [link], "A", "C", hour(5))).toBe([[hour(7), hour(9, 10)]]),
+      expect(after([ride("B", "C", hour(5))], [link], "A", "C", hour(4))).toBe(none)
+    ]
+  ),
+
+  test("includes the waiting in a journey of only walks", () =>
+    val link = open("A", "B", hour(6), hour(7))
+    return [
+      expect(after([], [link], "A", "B", hour(5))).toBe([[hour(5), hour(6, 10)]]),
+      expect(after([], [link], "A", "B", hour(8))).toBe([[hour(8), hour(30, 10)]])
+    ]
+  ),
+
+  // the train reaching B at five past nine is boarded after the footpath has closed
+  test("range queries set off on a footpath before it closes", () =>
+    val trips = [
+      ride("B", "C", hour(6, 30)),
+      ride("B", "C", hour(9))
+    ]
+    val link = indexed([open("A", "B", hour(6), hour(7))])
+    val built = network(feed(trips, link))
+    val expected = [
+      [
+        hour(6, 20),
+        hour(6, 40)
+      ],
+      [
+        hour(7),
+        hour(9, 10)
+      ]
+    ]
+    val parallel = createParallelRangeQuery(built, 2)
+    val found = match parallel
+      is Error => none
+      else => times(parallel.plan("A", "C", TUESDAY, 1, hour(8)))
+
+    return [
+      expect(times(createRangeQuery(built, getResults, 1).plan("A", "C", TUESDAY, 1, hour(8)))).toBe(expected),
+      expect(found).toBe(expected)
+    ]
+  ),
+
+  // walkable all the way too, by a slower footpath, so the range query searches beside the walk
+  test("range queries beside a walk set off on a footpath before it closes", () =>
+    val trips = [
+      ride("B", "C", hour(6, 30)),
+      ride("B", "C", hour(9))
+    ]
+    val slow = { ...tf("A", "C", 12000) }
+    val built = network(feed(trips, indexed([
+      open("A", "B", hour(6), hour(7)),
+      slow
+    ])))
+    return [
+      expect(times(createRangeQuery(built, getResults, 1).plan("A", "C", TUESDAY, 1, hour(8)))).toBe([
+        [
+          hour(6, 20),
+          hour(6, 40)
+        ],
+        [
+          hour(7),
+          hour(9, 10)
+        ]
+      ])
+    ]
+  ),
+
+  // the footpath straight there is shut until tomorrow, so the train and walk arrive long before it
+  test("ranks a journey of only walks with its waiting", () =>
+    val transfers = [
+      open("A", "C", hour(1), hour(2)),
+      morning
+    ]
+    return [
+      expect(after([ride("A", "B", hour(6))], transfers, "A", "C", hour(5))).toBe([
+        [
+          hour(5),
+          hour(25, 10)
+        ],
+        [
+          hour(6),
+          hour(6, 20)
+        ]
+      ])
+    ]
+  ),
+
+  // B is reached by two trains tonight, and in one leg only on foot once it opens tomorrow morning
+  test("does not follow a journey with one of the next day's that it is too late for", () =>
+    val trips = [
+      ride("A", "X", hour(22)),
+      ride("X", "B", hour(22, 20)),
+      ride("B", "C", hour(5))
+    ]
+    val link = open("A", "B", hour(8), hour(10))
+    val built = network(feed(trips, indexed([link])))
+    return [
+      expect(times(
+        createDepartAfterQuery(built, getResults).plan("A", "C", TUESDAY, hour(21))
+      )).toBe([
+        [
+          hour(22),
+          hour(29, 10)
+        ]
+      ])
+    ]
+  ),
+
+  // days are Sunday first: the footpath is shut on the Tuesday searched and open from Wednesday
+  test("range queries finish where only a footpath of a later day arrives", () =>
+    val link: Transfer = {
+      ...tf("A", "B", 600),
+      "days": [
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        false
+      ]
+    }
+    // the walk to X and back is how a later day's scan comes to start from A
+    val transfers = [
+      link,
+      tf("A", "X", 60),
+      tf("X", "A", 60)
+    ]
+    val built = network(feed([ride("C", "D", hour(9))], indexed(transfers)))
+    return [
+      expect(times(createRangeQuery(built, getResults).plan("A", "B", TUESDAY, 1, 100))).toBe([])
+    ]
+  ),
+
+  // the slower way to B, on fewer trains, is in two minutes before the next day's train leaves
+  test("leaves time to change where the days join", () =>
+    val trips = [
+      t([
+        st("A", null, hour(22, 30)),
+        st("B", hour(28, 58), null)
+      ]),
+      ride("A", "X", hour(22)),
+      ride("X", "B", hour(22, 20)),
+      ride("B", "C", hour(5))
+    ]
+    val built = network(feed(trips, {}, { "B": 300 }))
+    return [
+      expect(times(
+        createDepartAfterQuery(built, getResults).plan("A", "C", TUESDAY, hour(21))
+      )).toBe([
+        [
+          hour(22),
+          hour(29, 10)
+        ]
+      ])
+    ]
+  )
+]))

@@ -24,7 +24,7 @@ import { getResults } from "../results/journey-factory"
 import { ResultsFactory } from "../results/results-factory"
 import { JourneyFilter } from "../results/filter/journey-filter"
 import { createGroupStationDepartAfterQuery, plan } from "./group-station-depart-after-query"
-import { collectDepartures } from "./collect-departures"
+import { collectClosings, collectDepartures } from "./collect-departures"
 import { length, push, sort } from "std/array"
 import { Date } from "std/datetime"
 import { ThreadPool, await, frozen, poolAsync, threadPool } from "std/async"
@@ -68,6 +68,7 @@ val departureTimes = (network: Network, transfers: Transfers, origin: StopID, da
   val times: { Int32: Boolean } = {}
 
   collectDepartures(times, timetable, stop, 0, offset, from, until)
+  collectClosings(times, transfers, stop, from, until)
 
   range(transfers["offsets"][stop], transfers["offsets"][stop + 1]).for(i =>
     collectDepartures(

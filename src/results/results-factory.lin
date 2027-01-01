@@ -1,3 +1,4 @@
+import { DateNumber } from "../../lin_modules/gtfs-lin/src/gtfs"
 import { Network } from "../network/network"
 import { StopIdx } from "../network/timetable"
 import { ConnectionIndex } from "../raptor/connection"
@@ -5,5 +6,6 @@ import { Origins } from "../raptor/scan-results"
 import { Journey } from "./journey"
 
 // Create results from the kConnections index. The origins are those the scan started from, with the
-// time each was started at, which is the only thing that says when a journey made of walks sets off.
-export type ResultsFactory = (ConnectionIndex, StopIdx, Network, Origins) => Journey[]
+// time each was started at, which is the only thing that says when a journey made of walks sets off,
+// and the date is the one it searched.
+export type ResultsFactory = (ConnectionIndex, StopIdx, Network, Origins, DateNumber) => Journey[]

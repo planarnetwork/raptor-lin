@@ -3,6 +3,7 @@
 import { DateNumber } from "../../lin_modules/gtfs-lin/src/gtfs"
 import { ConnectionIndex } from "./connection"
 import { DayTransfers, createDayTransfers, transfersOn } from "../network/day-transfers"
+import { NEVER, setOffTime } from "../../lin_modules/gtfs-lin/src/transfer-hours"
 import { RouteQueue, build, createRouteQueue, routeAt, startPositionOf } from "./queue"
 import { RouteCursor, arrival, canDropOff, canPickUp, createRouteCursor, globalTrip, moveTo, stopAt } from "./route-cursor"
 import { Arrivals, Origins, ScanResults, addRound, createScanResults, finalize, getMarkedStops, isImprovement, previousArrival, setTransfer, setTrip } from "./scan-results"
@@ -69,18 +70,20 @@ val scanTransfers = (raptor: RaptorAlgorithm, results: ScanResults, transfers: T
   val index = transfers["index"]
   val destination = transfers["destination"]
   val duration = transfers["duration"]
-  val from = transfers["from"]
-  val until = transfers["until"]
+  val hours = transfers["hours"]
 
   markedStops.for(stop =>
     val previous = results.previousArrival(stop)
 
     range(offsets[stop], offsets[stop + 1]).for(i =>
       val to = destination[i]
-      val reached = previous + duration[i] + interchange[to]
+      val setOff = setOffTime(previous, hours[i])
 
-      if from[i] <= reached && until[i] >= reached && results.isImprovement(to, reached) then
-        results.setTransfer(index[i], to, reached)
+      if setOff != NEVER then
+        val reached = setOff + duration[i] + interchange[to]
+
+        if results.isImprovement(to, reached) then
+          results.setTransfer(index[i], to, reached)
     )
   )
 
@@ -91,7 +94,7 @@ val scanTransfers = (raptor: RaptorAlgorithm, results: ScanResults, transfers: T
 // than the best arrival at one is followed: a stop that is not on the way to a best journey may
 // be missing from the result, as may a destination another one is reached no later than.
 //
-// The footpaths are those open on the date, after midnight too.
+// The footpaths are those open on the date, walked within their hours.
 export val scan = (raptor: RaptorAlgorithm, origins: Origins, date: DateNumber, destinations: StopIdx[] = []): [ConnectionIndex, Arrivals] =>
   val interchange = raptor["timetable"]["interchange"]
   val tripScanner = createTripScanner(raptor["timetable"]["routes"], date)

@@ -12,6 +12,7 @@
 
 import { Connection, ConnectionIndex, TransferIdx } from "./connection"
 import { DayTransfers, createDayTransfers, transfersOn } from "../network/day-transfers"
+import { NEVER, setOffTime } from "../../lin_modules/gtfs-lin/src/transfer-hours"
 import { RouteQueue, build, createRouteQueue, routeAt, startPositionOf } from "./queue"
 import { RouteCursor, arrival, canDropOff, canPickUp, createRouteCursor, globalTrip, moveTo, stopAt } from "./route-cursor"
 import { SearchTime, searchTimes } from "./search-times"
@@ -161,10 +162,13 @@ val scanTransfers = (raptor: RangeRaptorAlgorithm, search: Search, transfers: Tr
 
     range(offsets[stop], offsets[stop + 1]).for(i =>
       val to = transfers["destination"][i]
-      val reached = previous + transfers["duration"][i] + interchange[to]
+      val setOff = setOffTime(previous, transfers["hours"][i])
 
-      if transfers["from"][i] <= reached && transfers["until"][i] >= reached && reached < arrivals[to] then
-        improve(search, k, to, reached, transfers["index"][i])
+      if setOff != NEVER then
+        val reached = setOff + transfers["duration"][i] + interchange[to]
+
+        if reached < arrivals[to] then
+          improve(search, k, to, reached, transfers["index"][i])
     )
   )
 
